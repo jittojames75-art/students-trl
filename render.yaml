@@ -30,7 +30,7 @@ services:
     name: convosis-frontend
     runtime: static
     plan: free
-    buildCommand: "npm install && npm run build"
+    buildCommand: "npm ci && npm run build"
     staticPublishPath: "./dist"
     routes:
       - type: rewrite
