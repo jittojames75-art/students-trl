@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAcademy } from '../context/AcademyContext';
 import AcademyLogo from './AcademyLogo';
-import { ConvosisApi } from '../services/api';
+import { ConvosisApi, BACKEND_ORIGIN } from '../services/api';
 import { 
   Search, 
   UserPlus, 
@@ -79,7 +79,7 @@ export default function Header() {
   ).length;
 
   const lowAttendanceThreshold = Number(settings?.minAttendanceThreshold) || 75;
-  const lowAttendanceCount = students.filter((s) => s.attendanceStats.percentage < lowAttendanceThreshold).length;
+  const lowAttendanceCount = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < lowAttendanceThreshold).length;
   const totalAlerts = overdueCount + lowAttendanceCount;
 
   // Strict RBAC: Only Super Admin or Admin can access Admin Panel
@@ -154,7 +154,7 @@ export default function Header() {
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
                   : 'bg-slate-50 text-slate-500 border-slate-200'
               }`}
-              title={apiConnected ? "Django REST + PostgreSQL backend connected (127.0.0.1:8000)" : "Local storage active"}
+              title={apiConnected ? `Django REST backend connected (${BACKEND_ORIGIN.replace(/^https?:\/\//, '')})` : "Local storage active"}
             >
               <Database className="w-3 h-3 text-cyan-600" />
               <span className={`w-1.5 h-1.5 rounded-full ${apiConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />

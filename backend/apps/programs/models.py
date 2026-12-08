@@ -1,3 +1,4 @@
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import models
 
 class Program(models.Model):
@@ -47,12 +48,18 @@ class Program(models.Model):
             if Program.objects.filter(id=candidate).exists():
                 candidate = f"{candidate[:50]}-{uuid.uuid4().hex[:6]}"
             self.id = candidate
-        if not self.gst_amount and self.gst_percent:
-            self.gst_amount = round(self.base_fee * (self.gst_percent / 100), 2)
-        if not self.full_amount or self.full_amount == 1200:
-            self.full_amount = self.base_fee + (self.gst_amount or 0)
+        base_fee = Decimal(str(self.base_fee or 0))
+        gst_percent = Decimal(str(self.gst_percent or 0))
+        if not self.gst_amount and gst_percent:
+            self.gst_amount = (base_fee * (gst_percent / Decimal('100'))).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
+        if not self.full_amount or self.full_amount == Decimal('1200'):
+            self.full_amount = base_fee + Decimal(str(self.gst_amount or 0))
         if not self.installment_amount and self.installment_months > 0:
-            self.installment_amount = round(self.full_amount / self.installment_months, 2)
+            self.installment_amount = (
+                Decimal(str(self.full_amount)) / Decimal(str(self.installment_months))
+            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         super().save(*args, **kwargs)
 
 

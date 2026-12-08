@@ -90,7 +90,7 @@ export default function CertificateModal({ student, onClose }) {
               {student.programTitle}
             </div>
             <p className="text-[11px] text-slate-500">
-              Achieved with an overall academic attendance standing of <span className="font-bold text-slate-800">{student.attendanceStats.percentage}%</span> and 100% financial clearance.
+              Achieved with an overall academic attendance standing of <span className="font-bold text-slate-800">{student.attendanceStats?.percentage ?? 100}%</span> and 100% financial clearance.
             </p>
           </div>
 

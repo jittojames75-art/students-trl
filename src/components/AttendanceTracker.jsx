@@ -24,10 +24,13 @@ export default function AttendanceTracker() {
     markAttendance, 
     bulkMarkBatchAttendance,
     bulkSendAttendanceWarnings,
+    settings,
     setIsComposeEmailOpen,
     setComposeEmailProps,
     addToast
   } = useAcademy();
+
+  const minThreshold = Number(settings?.minAttendanceThreshold) || 75;
 
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [selectedProgramId, setSelectedProgramId] = useState('all');
@@ -53,7 +56,7 @@ export default function AttendanceTracker() {
     markAttendance(selectedDate, student.id, student.programId, status);
   };
 
-  const lowAttendanceStudents = students.filter((s) => s.attendanceStats.percentage < 75);
+  const lowAttendanceStudents = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < minThreshold);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -112,12 +115,7 @@ export default function AttendanceTracker() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
-              if (selectedProgramId === 'all') {
-                students.forEach((s) => markAttendance(selectedDate, s.id, s.programId, 'present'));
-                addToast(`Marked all ${students.length} students as Present for ${selectedDate}`, 'success');
-              } else {
-                bulkMarkBatchAttendance(selectedDate, selectedProgramId, 'present');
-              }
+              bulkMarkBatchAttendance(selectedDate, selectedProgramId, 'present');
             }}
             className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
           >
@@ -127,12 +125,7 @@ export default function AttendanceTracker() {
 
           <button
             onClick={() => {
-              if (selectedProgramId === 'all') {
-                students.forEach((s) => markAttendance(selectedDate, s.id, s.programId, 'absent'));
-                addToast(`Marked all ${students.length} students as Absent for ${selectedDate}`, 'info');
-              } else {
-                bulkMarkBatchAttendance(selectedDate, selectedProgramId, 'absent');
-              }
+              bulkMarkBatchAttendance(selectedDate, selectedProgramId, 'absent');
             }}
             className="px-3 py-1.5 rounded-xl text-xs font-semibold glass-card glass-card-hover border text-rose-600 cursor-pointer flex items-center gap-1.5"
           >
@@ -166,7 +159,8 @@ export default function AttendanceTracker() {
               ) : (
                 activeStudents.map((student) => {
                   const currentStatus = getStudentStatusOnDate(student.id);
-                  const isLow = student.attendanceStats.percentage < 75;
+                  const pct = student.attendanceStats?.percentage ?? 100;
+                  const isLow = pct < minThreshold;
 
                   return (
                     <tr key={student.id} className="hover:bg-cyan-50/40 transition-colors">
@@ -200,10 +194,10 @@ export default function AttendanceTracker() {
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : 'bg-emerald-50 text-emerald-700'
                         }`}>
-                          {student.attendanceStats.percentage}%
+                          {pct}%
                         </span>
                         <div className="text-[9px] text-slate-400 mt-0.5">
-                          {student.attendanceStats.attended}/{student.attendanceStats.totalClasses}
+                          {student.attendanceStats?.attended ?? 0}/{student.attendanceStats?.totalClasses ?? 0}
                         </div>
                       </td>
 

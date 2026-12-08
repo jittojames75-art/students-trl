@@ -1,6 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { useAcademy } from '../context/AcademyContext';
-import { UserPlus, BookOpen, Briefcase, CreditCard, X, Percent, CheckCircle2, FileText } from 'lucide-react';
+import { UserPlus, BookOpen, Briefcase, CreditCard, X, Percent, CheckCircle2, FileText, Calendar, RotateCcw } from 'lucide-react';
+
+function getTodayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysToIsoDate(isoDate, days) {
+  const parts = (isoDate || getTodayIsoDate()).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return getTodayIsoDate();
+  const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return utc.toISOString().split('T')[0];
+}
 
 export default function NewAdmissionModal() {
   const { 
@@ -21,28 +36,38 @@ export default function NewAdmissionModal() {
     email: '',
     phone: '',
     address: 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
+    enrollmentDate: getTodayIsoDate(),
     programId: allPrograms[0]?.id || '',
     paymentMode: 'installment', // 'full' or 'installment'
     initialPaymentMade: false,
     paymentMethod: 'UPI / QR Instant Pay'
   });
 
+  const [customTotalFee, setCustomTotalFee] = useState('');
   const [feeDiscount, setFeeDiscount] = useState('');
   const [discountReason, setDiscountReason] = useState('Merit Scholarship');
 
   // Reset form with clean state every time modal opens
   useEffect(() => {
     if (isAdmissionModalOpen) {
+      const firstProg = allPrograms[0];
+      const firstBase = firstProg?.baseFee || firstProg?.feeStructure?.baseFee || 15000;
+      const firstGstPct = firstProg?.gstPercent || firstProg?.feeStructure?.gstPercent || 18;
+      const firstGstAmt = firstProg?.gstAmount || Math.round(firstBase * (firstGstPct / 100));
+      const firstFull = firstProg?.fullAmount || firstProg?.feeStructure?.fullAmount || (firstBase + firstGstAmt);
+
       setFormData({
         name: '',
         email: '',
         phone: '',
         address: 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
-        programId: allPrograms[0]?.id || '',
+        enrollmentDate: getTodayIsoDate(),
+        programId: firstProg?.id || '',
         paymentMode: 'installment',
         initialPaymentMade: false,
         paymentMethod: 'UPI / QR Instant Pay'
       });
+      setCustomTotalFee(firstProg ? String(firstFull) : '');
       setFeeDiscount('');
       setDiscountReason('Merit Scholarship');
     }
@@ -85,10 +110,13 @@ export default function NewAdmissionModal() {
   const fullAmount = selectedProgram.fullAmount || selectedProgram.feeStructure?.fullAmount || (baseFee + gstAmount); // 17,700
   const months = selectedProgram.installmentMonths || selectedProgram.feeStructure?.installmentMonths || 3;
 
-  // Fee Adjustment / Concession Calculation
-  const numDiscount = Math.min(fullAmount, Math.max(0, Number(feeDiscount) || 0));
-  const finalTotalFee = fullAmount - numDiscount;
-  const finalBaseFee = Math.round(finalTotalFee / 1.18);
+  // Customizable Fees & Concession Calculation
+  const currency = settings?.currency || '₹';
+  const editablePackageFee = customTotalFee !== '' ? Math.max(0, Number(customTotalFee) || 0) : fullAmount;
+  const isCustomFeeModified = customTotalFee !== '' && Number(customTotalFee) !== fullAmount;
+  const numDiscount = Math.min(editablePackageFee, Math.max(0, Number(feeDiscount) || 0));
+  const finalTotalFee = Math.max(0, editablePackageFee - numDiscount);
+  const finalBaseFee = Math.round(finalTotalFee / (1 + gstPercent / 100));
   const finalGstAmount = finalTotalFee - finalBaseFee;
   const finalMonthlyAmt = Math.round(finalTotalFee / months);
 
@@ -97,26 +125,29 @@ export default function NewAdmissionModal() {
     const allocated = isLast ? (finalTotalFee - (finalMonthlyAmt * (months - 1))) : finalMonthlyAmt;
     return {
       month: i + 1,
-      title: `Month ${i + 1} Installment (Base ₹${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
+      title: `Month ${i + 1} Installment (Base ${currency}${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
       amount: allocated
     };
   });
+
+  const handleProgramChange = (newProgramId) => {
+    setFormData((prev) => ({ ...prev, programId: newProgramId }));
+    const nextProg = allPrograms.find((p) => p.id === newProgramId);
+    if (nextProg) {
+      const nextBase = nextProg.baseFee || nextProg.feeStructure?.baseFee || 15000;
+      const nextGstPct = nextProg.gstPercent || nextProg.feeStructure?.gstPercent || 18;
+      const nextGstAmt = nextProg.gstAmount || Math.round(nextBase * (nextGstPct / 100));
+      const nextFull = nextProg.fullAmount || nextProg.feeStructure?.fullAmount || (nextBase + nextGstAmt);
+      setCustomTotalFee(String(nextFull));
+    }
+  };
 
   const handleSubmit = async (e, openInvoiceAfter = false) => {
     if (e && e.preventDefault) e.preventDefault();
 
     let installments = [];
     let paidAmount = 0;
-    const today = new Date().toISOString().split('T')[0];
-
-    // Compute installment milestone dates
-    const d2 = new Date();
-    d2.setDate(d2.getDate() + 30);
-    const dateM2 = d2.toISOString().split('T')[0];
-
-    const d3 = new Date();
-    d3.setDate(d3.getDate() + 60);
-    const dateM3 = d3.toISOString().split('T')[0];
+    const admissionDate = formData.enrollmentDate || getTodayIsoDate();
 
     if (formData.paymentMode === 'full') {
       paidAmount = finalTotalFee;
@@ -124,69 +155,50 @@ export default function NewAdmissionModal() {
         {
           id: `inst-${Date.now()}-1`,
           month: 1,
-          title: `Full Tuition (Base ₹${finalBaseFee.toLocaleString()} + 18% GST)`,
+          title: `Full Tuition (Base ${currency}${finalBaseFee.toLocaleString()} + ${gstPercent}% GST)`,
           amount: finalTotalFee,
-          dueDate: today,
+          dueDate: admissionDate,
           status: 'paid',
-          paidDate: today,
+          paidDate: admissionDate,
           transactionRef: `TXN-${Math.floor(10000 + Math.random() * 90000)}`,
           method: formData.paymentMethod
         }
       ];
     } else {
-      const m1Amt = installmentsSchedule[0]?.amount || finalMonthlyAmt;
-      const m2Amt = installmentsSchedule[1]?.amount || finalMonthlyAmt;
-      const m3Amt = installmentsSchedule[2]?.amount || finalMonthlyAmt;
-
+      const firstAmt = installmentsSchedule[0]?.amount || finalMonthlyAmt;
       if (formData.initialPaymentMade) {
-        paidAmount = m1Amt;
+        paidAmount = firstAmt;
       }
 
-      installments = [
-        {
-          id: `inst-${Date.now()}-1`,
-          month: 1,
-          title: `Month 1 Installment (Base ₹${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
-          amount: m1Amt,
-          dueDate: today,
-          status: formData.initialPaymentMade ? 'paid' : 'pending',
-          paidDate: formData.initialPaymentMade ? today : null,
-          transactionRef: formData.initialPaymentMade ? `TXN-${Math.floor(10000 + Math.random() * 90000)}` : null,
-          method: formData.initialPaymentMade ? formData.paymentMethod : null
-        },
-        {
-          id: `inst-${Date.now()}-2`,
-          month: 2,
-          title: `Month 2 Installment (Base ₹${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
-          amount: m2Amt,
-          dueDate: dateM2,
-          status: 'pending',
-          paidDate: null,
-          transactionRef: null,
-          method: null
-        },
-        {
-          id: `inst-${Date.now()}-3`,
-          month: 3,
-          title: `Month 3 Installment (Base ₹${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
-          amount: m3Amt,
-          dueDate: dateM3,
-          status: 'pending',
-          paidDate: null,
-          transactionRef: null,
-          method: null
-        }
-      ];
+      installments = installmentsSchedule.map((sched, idx) => {
+        const dueStr = addDaysToIsoDate(admissionDate, idx * 30);
+        const isFirstPaid = idx === 0 && formData.initialPaymentMade;
+
+        return {
+          id: `inst-${Date.now()}-${sched.month}`,
+          month: sched.month,
+          title: sched.title,
+          amount: sched.amount,
+          dueDate: dueStr,
+          status: isFirstPaid ? 'paid' : 'pending',
+          paidDate: isFirstPaid ? admissionDate : null,
+          transactionRef: isFirstPaid ? `TXN-${Math.floor(10000 + Math.random() * 90000)}` : null,
+          method: isFirstPaid ? formData.paymentMethod : null
+        };
+      });
     }
 
     const remainingDue = Math.max(0, finalTotalFee - paidAmount);
+    const feeDiffFromStandard = fullAmount - finalTotalFee;
 
-    const adjustmentRecord = numDiscount > 0 ? {
+    const adjustmentRecord = feeDiffFromStandard !== 0 ? {
       id: `adj-adm-${Date.now()}`,
-      date: today,
-      type: 'discount',
-      amount: numDiscount,
-      reason: discountReason || 'Admission Fee Concession',
+      date: admissionDate,
+      type: feeDiffFromStandard > 0 ? 'discount' : 'custom_fee',
+      amount: Math.abs(feeDiffFromStandard),
+      reason: numDiscount > 0
+        ? (discountReason || 'Admission Fee Concession')
+        : 'Custom Admission Fee Amount',
       previousTotal: fullAmount,
       newTotal: finalTotalFee,
       previousDue: fullAmount,
@@ -199,6 +211,7 @@ export default function NewAdmissionModal() {
       email: formData.email,
       phone: formData.phone,
       address: formData.address || 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
+      enrollmentDate: admissionDate,
       programId: selectedProgram.id,
       programTitle: selectedProgram.title,
       programType: selectedProgram.type,
@@ -288,6 +301,20 @@ export default function NewAdmissionModal() {
             </div>
 
             <div>
+              <label className="font-bold text-slate-700 block mb-1">Admission Date *</label>
+              <div className="relative">
+                <Calendar className="w-3.5 h-3.5 text-cyan-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="date"
+                  required
+                  value={formData.enrollmentDate}
+                  onChange={(e) => setFormData({ ...formData, enrollmentDate: e.target.value })}
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg glass-input font-semibold cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div>
               <label className="font-bold text-slate-700 block mb-1">Residential Address (for Retainer Invoice)</label>
               <input
                 type="text"
@@ -304,7 +331,7 @@ export default function NewAdmissionModal() {
             <label className="font-bold text-slate-700 block mb-1">Enrolled Program (Course, Internship, or Dual Track)</label>
             <select
               value={formData.programId || selectedProgram.id}
-              onChange={(e) => setFormData({ ...formData, programId: e.target.value })}
+              onChange={(e) => handleProgramChange(e.target.value)}
               className="w-full px-3 py-1.5 rounded-lg glass-input font-bold cursor-pointer"
             >
               {courses.length > 0 && (
@@ -337,11 +364,43 @@ export default function NewAdmissionModal() {
             </select>
           </div>
 
-          {/* Fee & GST Breakdown Preview Card with Optional Fee Adjustment */}
-          <div className="p-3.5 rounded-xl bg-cyan-50/70 border border-cyan-200 text-xs space-y-2">
+          {/* Fee & GST Breakdown Preview Card with Customizable Fee Amount & Optional Concession */}
+          <div className="p-3.5 rounded-xl bg-cyan-50/70 border border-cyan-200 text-xs space-y-2.5">
             <div className="flex justify-between items-center text-slate-600">
-              <span>Standard Package Fee (Base + 18% GST):</span>
-              <span className="font-bold text-slate-800">₹{fullAmount.toLocaleString()}</span>
+              <span>Standard Package Fee (Base + {gstPercent}% GST):</span>
+              <span className="font-bold text-slate-800">{currency}{fullAmount.toLocaleString()}</span>
+            </div>
+
+            {/* Editable Custom Total Fees Amount */}
+            <div className="pt-2 border-t border-cyan-200/80">
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-bold text-slate-700">
+                  Custom Fees Amount (Incl. {gstPercent}% GST) *
+                </label>
+                {isCustomFeeModified && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomTotalFee(String(fullAmount))}
+                    className="text-[10px] font-bold text-cyan-700 hover:text-cyan-900 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Reset ({currency}{fullAmount.toLocaleString()})</span>
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-slate-600">{currency}</span>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  step="100"
+                  value={customTotalFee}
+                  onChange={(e) => setCustomTotalFee(e.target.value)}
+                  placeholder={String(fullAmount)}
+                  className="w-full pl-7 pr-3 py-1.5 rounded-lg bg-white border border-cyan-300 font-extrabold text-slate-900 text-xs outline-hidden focus:border-cyan-600"
+                />
+              </div>
             </div>
 
             {/* Optional Fee Adjustment / Scholarship Input */}
@@ -352,17 +411,17 @@ export default function NewAdmissionModal() {
                 </label>
                 {numDiscount > 0 && (
                   <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">
-                    -₹{numDiscount.toLocaleString()} Concession
+                    -{currency}{numDiscount.toLocaleString()} Concession
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="relative">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-slate-500">₹</span>
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-slate-500">{currency}</span>
                   <input
                     type="number"
                     min="0"
-                    max={fullAmount}
+                    max={editablePackageFee}
                     step="500"
                     placeholder="Concession amount (e.g. 5400)"
                     value={feeDiscount}
@@ -381,15 +440,13 @@ export default function NewAdmissionModal() {
             </div>
 
             <div className="flex justify-between items-center pt-2 border-t border-cyan-200 font-extrabold text-cyan-900 text-sm">
-              <span>Adjusted Net Total Fee:</span>
-              <span className="text-base text-cyan-900">₹{finalTotalFee.toLocaleString()}</span>
+              <span>Net Admission Fee:</span>
+              <span className="text-base text-cyan-900">{currency}{finalTotalFee.toLocaleString()}</span>
             </div>
-            {numDiscount > 0 && (
-              <div className="flex justify-between items-center text-[10px] text-slate-500">
-                <span>Base: ₹{finalBaseFee.toLocaleString()} + 18% GST: ₹{finalGstAmount.toLocaleString()}</span>
-                <span className="font-semibold text-emerald-700">Initial Due Amount: ₹{finalTotalFee.toLocaleString()}</span>
-              </div>
-            )}
+            <div className="flex justify-between items-center text-[10px] text-slate-500">
+              <span>Base: {currency}{finalBaseFee.toLocaleString()} + {gstPercent}% GST: {currency}{finalGstAmount.toLocaleString()}</span>
+              <span className="font-semibold text-emerald-700">Admission Date: {formData.enrollmentDate}</span>
+            </div>
           </div>
 
           {/* Payment Plan Selection */}
@@ -419,10 +476,10 @@ export default function NewAdmissionModal() {
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <div className="font-bold text-xs text-slate-800">3-Month Installment</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">3 monthly milestone payments</div>
+                <div className="font-bold text-xs text-slate-800">{months}-Month Installment</div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{months} monthly milestone payments</div>
                 <div className="text-sm font-extrabold text-emerald-700 mt-1.5">
-                  3x ₹{finalMonthlyAmt.toLocaleString()} / mo
+                  {months}x ₹{finalMonthlyAmt.toLocaleString()} / mo
                 </div>
               </div>
             </div>
@@ -432,21 +489,17 @@ export default function NewAdmissionModal() {
           {formData.paymentMode === 'installment' && (
             <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
               <div className="font-bold text-[10px] text-slate-600 uppercase tracking-wider">
-                Automated 3-Month Milestone Breakdown (Base + 18% GST)
+                Automated {months}-Month Milestone Breakdown (Base + {gstPercent}% GST)
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center text-[10px]">
-                <div className="p-2 rounded-lg border border-slate-200 bg-white">
-                  <div className="text-slate-400">Month 1 (Today)</div>
-                  <div className="font-bold text-slate-800 text-xs">₹{(installmentsSchedule[0]?.amount || finalMonthlyAmt).toLocaleString()}</div>
-                </div>
-                <div className="p-2 rounded-lg border border-slate-200 bg-white">
-                  <div className="text-slate-400">Month 2 (+30d)</div>
-                  <div className="font-bold text-slate-800 text-xs">₹{(installmentsSchedule[1]?.amount || finalMonthlyAmt).toLocaleString()}</div>
-                </div>
-                <div className="p-2 rounded-lg border border-slate-200 bg-white">
-                  <div className="text-slate-400">Month 3 (+60d)</div>
-                  <div className="font-bold text-slate-800 text-xs">₹{(installmentsSchedule[2]?.amount || finalMonthlyAmt).toLocaleString()}</div>
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center text-[10px]">
+                {installmentsSchedule.map((sched, idx) => (
+                  <div key={sched.month} className="p-2 rounded-lg border border-slate-200 bg-white">
+                    <div className="text-slate-400">
+                      Month {sched.month} ({addDaysToIsoDate(formData.enrollmentDate, idx * 30)})
+                    </div>
+                    <div className="font-bold text-slate-800 text-xs">₹{sched.amount.toLocaleString()}</div>
+                  </div>
+                ))}
               </div>
 
               <div className="flex items-center gap-2 pt-1.5">

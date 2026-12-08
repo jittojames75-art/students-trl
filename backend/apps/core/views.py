@@ -2,10 +2,11 @@ from rest_framework import status, views, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.contrib.auth import get_user_model
+from django.db.models import Sum
 from apps.core.models import Organization, UserProfile
 from apps.core.serializers import OrganizationSerializer, UserSerializer, RegisterSerializer, LoginSerializer
 from apps.programs.models import Program
-from apps.students.models import Student, Installment
+from apps.students.models import Student, Installment, PaymentReceipt
 from apps.attendance.models import AttendanceRecord
 import uuid
 
@@ -104,12 +105,15 @@ class AdminStatsView(views.APIView):
         paid_installments = Installment.objects.filter(status='paid').count()
         overdue_installments = Installment.objects.filter(status='overdue').count()
         
-        # Calculate collection metrics
-        paid_items = Installment.objects.filter(status='paid')
-        total_collected = sum(inst.amount for inst in paid_items) if paid_items.exists() else 0
+        # Receipts capture custom/partial amounts. Also include historical
+        # paid installments (such as admission-time payments) with no receipt.
+        receipt_total = PaymentReceipt.objects.aggregate(total=Sum('amount'))['total'] or 0
+        unreceipted_total = Installment.objects.filter(
+            status='paid', receipts__isnull=True
+        ).aggregate(total=Sum('amount'))['total'] or 0
+        total_collected = receipt_total + unreceipted_total
         
-        pending_items = Installment.objects.filter(status__in=['pending', 'overdue'])
-        total_pending = sum(inst.amount for inst in pending_items) if pending_items.exists() else 0
+        total_pending = Student.objects.aggregate(total=Sum('remaining_balance'))['total'] or 0
 
         total_users = User.objects.count()
         org = Organization.objects.first()

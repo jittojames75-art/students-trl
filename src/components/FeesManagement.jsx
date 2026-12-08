@@ -104,9 +104,9 @@ export default function FeesManagement() {
       s.totalFee,
       s.paidAmount,
       s.remainingBalance,
-      s.installments[0] ? `${s.installments[0].status} ($${s.installments[0].amount})` : 'N/A',
-      s.installments[1] ? `${s.installments[1].status} ($${s.installments[1].amount})` : 'N/A',
-      s.installments[2] ? `${s.installments[2].status} ($${s.installments[2].amount})` : 'N/A'
+      s.installments?.[0] ? `${s.installments[0].status} (${settings.currency}${s.installments[0].amount})` : 'N/A',
+      s.installments?.[1] ? `${s.installments[1].status} (${settings.currency}${s.installments[1].amount})` : 'N/A',
+      s.installments?.[2] ? `${s.installments[2].status} (${settings.currency}${s.installments[2].amount})` : 'N/A'
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');

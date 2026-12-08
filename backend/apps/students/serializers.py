@@ -26,6 +26,10 @@ class StudentSerializer(serializers.ModelSerializer):
 
 class StudentFeedbackSerializer(serializers.ModelSerializer):
     student_ref = serializers.CharField(source='student.student_id', read_only=True)
+    overall_rating = serializers.IntegerField(min_value=1, max_value=5)
+    instructor_rating = serializers.IntegerField(min_value=1, max_value=5)
+    curriculum_rating = serializers.IntegerField(min_value=1, max_value=5)
+    support_rating = serializers.IntegerField(min_value=1, max_value=5)
 
     class Meta:
         model = StudentFeedback

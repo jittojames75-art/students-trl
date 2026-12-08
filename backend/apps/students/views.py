@@ -1,6 +1,10 @@
-from rest_framework import viewsets, filters, status
+from decimal import Decimal
+from decimal import InvalidOperation
+import uuid
+from rest_framework import viewsets, filters, status, serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.db import transaction
 from django.db.models import Avg
 from django.utils import timezone
 from .models import Student, Installment, PaymentReceipt, StudentFeedback
@@ -12,51 +16,130 @@ from .serializers import (
 )
 from datetime import date
 
+
+def _to_decimal(val, default='0'):
+    if val is None or val == '':
+        return Decimal(default)
+    try:
+        value = Decimal(str(val))
+    except (InvalidOperation, TypeError, ValueError):
+        raise serializers.ValidationError('Amount must be a valid decimal number.')
+    if not value.is_finite() or value < 0:
+        raise serializers.ValidationError('Amount must be a finite, non-negative number.')
+    return value
+
+
+class InstallmentInputSerializer(serializers.Serializer):
+    month = serializers.IntegerField(min_value=1, default=1)
+    title = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'), default=Decimal('0'))
+    due_date = serializers.DateField(required=False, default=timezone.localdate)
+    status = serializers.ChoiceField(choices=Installment.STATUS_CHOICES, default='pending')
+    paid_date = serializers.DateField(required=False, allow_null=True)
+    transaction_ref = serializers.CharField(max_length=100, required=False, allow_null=True, allow_blank=True)
+    payment_method = serializers.CharField(max_length=100, required=False, allow_null=True, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True, default='')
+
+
 class StudentViewSet(viewsets.ModelViewSet):
     queryset = Student.objects.all().prefetch_related('installments')
     serializer_class = StudentSerializer
     filter_backends = [filters.SearchFilter]
     search_fields = ['name', 'email', 'student_id', 'program_title']
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
         installments_data = request.data.get('installments', [])
+        if not isinstance(installments_data, list):
+            return Response({'installments': ['Expected a list of installments.']}, status=status.HTTP_400_BAD_REQUEST)
+        validated_installments = []
+        for index, item in enumerate(installments_data):
+            if not isinstance(item, dict):
+                return Response({'installments': {index: ['Each installment must be an object.']}}, status=status.HTTP_400_BAD_REQUEST)
+            normalized = dict(item)
+            for alias, field in (
+                ('dueDate', 'due_date'), ('paidDate', 'paid_date'),
+                ('transactionRef', 'transaction_ref'), ('method', 'payment_method'),
+            ):
+                if alias in normalized and field not in normalized:
+                    normalized[field] = normalized[alias]
+                normalized.pop(alias, None)
+            item_serializer = InstallmentInputSerializer(data=normalized)
+            if not item_serializer.is_valid():
+                return Response({'installments': {index: item_serializer.errors}}, status=status.HTTP_400_BAD_REQUEST)
+            validated_installments.append(item_serializer.validated_data)
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         student = serializer.save()
 
         # Create installments if provided
-        for inst in installments_data:
-            try:
-                Installment.objects.create(
-                    student=student,
-                    month=inst.get('month', 1),
-                    title=inst.get('title', f"Month {inst.get('month', 1)} Installment"),
-                    amount=inst.get('amount', 0),
-                    due_date=inst.get('dueDate') or inst.get('due_date') or date.today(),
-                    status=inst.get('status', 'pending'),
-                    paid_date=inst.get('paidDate') or inst.get('paid_date'),
-                    transaction_ref=inst.get('transactionRef') or inst.get('transaction_ref'),
-                    payment_method=inst.get('method') or inst.get('payment_method'),
-                    note=inst.get('note', '')
+        for inst in validated_installments:
+            month = inst.get('month', 1)
+            installment = Installment.objects.create(
+                student=student,
+                month=month,
+                title=inst.get('title') or f'Month {month} Installment',
+                **{key: value for key, value in inst.items() if key not in ('month', 'title')},
+            )
+            if installment.status == 'paid':
+                receipt_number = installment.transaction_ref or (
+                    f'RCPT-{uuid.uuid4().hex[:12].upper()}'
                 )
-            except Exception:
-                pass
+                if PaymentReceipt.objects.filter(receipt_number=receipt_number).exists():
+                    receipt_number = f'{receipt_number}-{uuid.uuid4().hex[:6].upper()}'
+                PaymentReceipt.objects.create(
+                    receipt_number=receipt_number,
+                    student=student,
+                    installment=installment,
+                    amount=installment.amount,
+                    payment_date=installment.paid_date or installment.due_date,
+                    payment_method=installment.payment_method or 'Online Card',
+                    remaining_balance=student.remaining_balance,
+                )
 
         headers = self.get_success_headers(serializer.data)
         return Response(StudentSerializer(student).data, status=status.HTTP_201_CREATED, headers=headers)
 
     @action(detail=True, methods=['post'], url_path='record-payment')
+    @transaction.atomic
     def record_payment(self, request, pk=None):
-        student = self.get_object()
+        try:
+            student = Student.objects.select_for_update().get(pk=pk)
+        except Student.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
         installment_id = request.data.get('installment_id')
         payment_method = request.data.get('payment_method', 'Online Card')
-        transaction_ref = request.data.get('transaction_ref', f"TXN-{date.today().strftime('%Y%m%d%H%M%S')}")
+        transaction_ref = (
+            request.data.get('transaction_ref')
+            or f"TXN-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+        )
         note = request.data.get('note', '')
+        custom_amount = request.data.get('custom_amount')
 
-        try:
-            installment = student.installments.get(id=installment_id)
-        except Installment.DoesNotExist:
-            return Response({'error': 'Installment not found'}, status=status.HTTP_404_NOT_FOUND)
+        installment = None
+        if installment_id is not None:
+            try:
+                installment = student.installments.select_for_update().get(id=installment_id)
+            except Installment.DoesNotExist:
+                return Response({'error': 'Installment not found'}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            installment = student.installments.exclude(status='paid').first()
+            if not installment:
+                return Response({'error': 'No pending installment found'}, status=status.HTTP_404_NOT_FOUND)
+
+        if installment.status == 'paid':
+            return Response({'error': 'Installment is already paid'}, status=status.HTTP_400_BAD_REQUEST)
+
+        paid_val = _to_decimal(custom_amount) if custom_amount is not None else _to_decimal(installment.amount)
+        if paid_val <= 0:
+            return Response({'error': 'Payment amount must be greater than zero'}, status=status.HTTP_400_BAD_REQUEST)
+        if paid_val > _to_decimal(student.remaining_balance):
+            return Response({'error': 'Payment amount exceeds the remaining balance'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Ensure unique receipt number even if caller reuses a ref
+        if PaymentReceipt.objects.filter(receipt_number=transaction_ref).exists():
+            transaction_ref = f"{transaction_ref}-{uuid.uuid4().hex[:4].upper()}"
 
         installment.status = 'paid'
         installment.paid_date = date.today()
@@ -65,9 +148,15 @@ class StudentViewSet(viewsets.ModelViewSet):
         installment.note = note
         installment.save()
 
-        # Update student totals
-        student.paid_amount += installment.amount
-        student.remaining_balance = max(0, student.total_fee - student.paid_amount)
+        # Update student totals safely with Decimal
+        student.paid_amount = _to_decimal(student.paid_amount) + paid_val
+        student.remaining_balance = max(Decimal('0'), _to_decimal(student.total_fee) - student.paid_amount)
+        if student.remaining_balance == Decimal('0'):
+            student.installments.exclude(status='paid').update(
+                status='paid',
+                paid_date=date.today(),
+                payment_method=payment_method,
+            )
         student.save()
 
         # Create Receipt
@@ -75,7 +164,7 @@ class StudentViewSet(viewsets.ModelViewSet):
             receipt_number=transaction_ref,
             student=student,
             installment=installment,
-            amount=installment.amount,
+            amount=paid_val,
             payment_date=date.today(),
             payment_method=payment_method,
             remaining_balance=student.remaining_balance
@@ -88,18 +177,31 @@ class StudentViewSet(viewsets.ModelViewSet):
         })
 
     @action(detail=True, methods=['post'], url_path='adjust-fee')
+    @transaction.atomic
     def adjust_fee(self, request, pk=None):
         student = self.get_object()
         new_total_fee = request.data.get('total_fee')
         new_remaining_balance = request.data.get('remaining_balance')
         installments_data = request.data.get('installments', [])
+        if not isinstance(installments_data, list):
+            return Response({'error': 'installments must be a list'}, status=status.HTTP_400_BAD_REQUEST)
+        for index, inst_data in enumerate(installments_data):
+            if not isinstance(inst_data, dict):
+                return Response({'installments': {index: ['Each installment must be an object.']}}, status=status.HTTP_400_BAD_REQUEST)
+            if 'amount' in inst_data:
+                _to_decimal(inst_data['amount'])
+            if 'status' in inst_data and inst_data['status'] not in dict(Installment.STATUS_CHOICES):
+                return Response(
+                    {'installments': {index: {'status': ['Invalid installment status.']}}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         if new_total_fee is not None:
-            student.total_fee = new_total_fee
+            student.total_fee = _to_decimal(new_total_fee)
         if new_remaining_balance is not None:
-            student.remaining_balance = new_remaining_balance
+            student.remaining_balance = max(Decimal('0'), _to_decimal(new_remaining_balance))
         else:
-            student.remaining_balance = max(0, student.total_fee - student.paid_amount)
+            student.remaining_balance = max(Decimal('0'), _to_decimal(student.total_fee) - _to_decimal(student.paid_amount))
         student.save()
 
         for inst_data in installments_data:
@@ -108,13 +210,13 @@ class StudentViewSet(viewsets.ModelViewSet):
                 try:
                     inst = student.installments.get(id=inst_id)
                     if 'amount' in inst_data:
-                        inst.amount = inst_data['amount']
+                        inst.amount = _to_decimal(inst_data['amount'])
                     if 'status' in inst_data:
                         inst.status = inst_data['status']
                     if 'title' in inst_data:
                         inst.title = inst_data['title']
                     inst.save()
-                except Exception:
+                except Installment.DoesNotExist:
                     pass
 
         return Response({
@@ -157,7 +259,9 @@ class StudentFeedbackViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         data = request.data.copy()
-        overall = int(data.get('overall_rating', 5) or 5)
+        overall = serializers.IntegerField(min_value=1, max_value=5).run_validation(
+            data.get('overall_rating', 5) or 5
+        )
         if not data.get('sentiment'):
             if overall >= 4:
                 data['sentiment'] = 'positive'
@@ -174,8 +278,11 @@ class StudentFeedbackViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def respond(self, request, pk=None):
         feedback = self.get_object()
+        new_status = request.data.get('status', 'reviewed')
+        if new_status not in dict(StudentFeedback.STATUS_CHOICES):
+            return Response({'status': ['Invalid feedback status.']}, status=status.HTTP_400_BAD_REQUEST)
         feedback.admin_response = request.data.get('admin_response', feedback.admin_response)
-        feedback.status = request.data.get('status', 'reviewed')
+        feedback.status = new_status
         feedback.responded_by = request.data.get('responded_by', 'Admin')
         feedback.responded_at = timezone.now()
         feedback.save()

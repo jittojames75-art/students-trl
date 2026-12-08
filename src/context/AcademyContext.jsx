@@ -600,7 +600,7 @@ export function AcademyProvider({ children }) {
   };
 
   // Record a payment for an installment, custom amount, or full settlement
-  const recordPayment = (studentId, installmentIndex, paymentDetails) => {
+  const recordPayment = async (studentId, installmentIndex, paymentDetails) => {
     const {
       paymentMethod = 'UPI / QR',
       transactionRef = `TXN-${Math.floor(10000 + Math.random() * 90000)}`,
@@ -608,58 +608,68 @@ export function AcademyProvider({ children }) {
       customAmount = null
     } = paymentDetails;
 
-    let updatedStudentObj = null;
-    let paidAmount = 0;
-    let installmentTitle = '';
+    const targetStudent = students.find((s) => s.id === studentId);
+    if (!targetStudent) return null;
+
+    const safeIndex = typeof installmentIndex === 'number' && installmentIndex >= 0
+      ? installmentIndex
+      : Math.max(0, (targetStudent.installments || []).findIndex((i) => i.status !== 'paid'));
+    const currentInst = targetStudent.installments?.[safeIndex] || targetStudent.installments?.[0];
+    const paidAmount = customAmount !== null && Number(customAmount) > 0
+      ? Number(customAmount)
+      : (currentInst ? Number(currentInst.amount) : Number(targetStudent.remainingBalance) || 0);
+    const installmentTitle = currentInst ? currentInst.title : 'Tuition Settlement';
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    const updatedInstallments = (targetStudent.installments || []).map((inst, idx) => {
+      if (idx === safeIndex) {
+        return {
+          ...inst,
+          status: 'paid',
+          paidDate: todayStr,
+          transactionRef,
+          method: paymentMethod,
+          note: note || (customAmount ? `Custom settlement ${settings.currency}${paidAmount}` : '')
+        };
+      }
+      return inst;
+    });
+
+    const newPaidAmount = (Number(targetStudent.paidAmount) || 0) + paidAmount;
+    const newRemaining = Math.max(0, (Number(targetStudent.totalFee) || 0) - newPaidAmount);
+
+    const finalizedInstallments = newRemaining === 0
+      ? updatedInstallments.map((i) => ({
+          ...i,
+          status: 'paid',
+          paidDate: i.paidDate || todayStr,
+          method: i.method || paymentMethod
+        }))
+      : updatedInstallments;
+
+    const updatedStudentObj = {
+      ...targetStudent,
+      paidAmount: newPaidAmount,
+      remainingBalance: newRemaining,
+      installments: finalizedInstallments
+    };
 
     setStudents((prev) =>
-      prev.map((student) => {
-        if (student.id !== studentId) return student;
-
-        const currentInst = student.installments[installmentIndex] || student.installments[0];
-        paidAmount = customAmount !== null && Number(customAmount) > 0
-          ? Number(customAmount)
-          : (currentInst ? currentInst.amount : student.remainingBalance);
-
-        installmentTitle = currentInst ? currentInst.title : 'Tuition Settlement';
-
-        const updatedInstallments = student.installments.map((inst, idx) => {
-          if (idx === installmentIndex) {
-            return {
-              ...inst,
-              status: 'paid',
-              paidDate: new Date().toISOString().split('T')[0],
-              transactionRef,
-              method: paymentMethod,
-              note: note || (customAmount ? `Custom settlement ₹${paidAmount}` : '')
-            };
-          }
-          return inst;
-        });
-
-        const newPaidAmount = student.paidAmount + paidAmount;
-        const newRemaining = Math.max(0, student.totalFee - newPaidAmount);
-
-        // If completely paid off, mark any lingering installments as paid
-        const finalizedInstallments = newRemaining === 0
-          ? updatedInstallments.map(i => ({
-            ...i,
-            status: 'paid',
-            paidDate: i.paidDate || new Date().toISOString().split('T')[0],
-            method: i.method || paymentMethod
-          }))
-          : updatedInstallments;
-
-        updatedStudentObj = {
-          ...student,
-          paidAmount: newPaidAmount,
-          remainingBalance: newRemaining,
-          installments: finalizedInstallments
-        };
-
-        return updatedStudentObj;
-      })
+      prev.map((student) => (student.id === studentId ? updatedStudentObj : student))
     );
+
+    // Sync payment to Django backend asynchronously
+    try {
+      await ConvosisApi.recordPayment(studentId, {
+        installment_id: typeof currentInst?.id === 'number' ? currentInst.id : undefined,
+        payment_method: paymentMethod,
+        transaction_ref: transactionRef,
+        note,
+        custom_amount: paidAmount
+      });
+    } catch (err) {
+      console.warn('Backend payment sync notice:', err);
+    }
 
     // Launch celebratory confetti for payment
     try {
@@ -672,51 +682,49 @@ export function AcademyProvider({ children }) {
       // ignore
     }
 
-    // Auto-log email receipt
-    if (updatedStudentObj) {
-      const receiptData = {
-        receiptNumber: transactionRef,
-        studentName: updatedStudentObj.name,
-        studentEmail: updatedStudentObj.email,
-        studentId: updatedStudentObj.id,
-        programTitle: updatedStudentObj.programTitle,
-        programType: updatedStudentObj.programType || 'internship',
-        amountPaid: paidAmount,
-        totalPaidAmount: updatedStudentObj.paidAmount,
-        totalFee: updatedStudentObj.totalFee || 35400,
-        baseFee: updatedStudentObj.baseFee || 30000,
-        gstAmount: updatedStudentObj.gstAmount || 5400,
-        paymentDate: new Date().toISOString().split('T')[0],
-        paymentMethod,
-        remainingBalance: updatedStudentObj.remainingBalance,
-        installmentTitle,
-        address: updatedStudentObj.address || 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
-        phone: updatedStudentObj.phone || '+91 9383445417',
-        academyName: settings.name,
-        studentObj: updatedStudentObj
-      };
+    const receiptData = {
+      receiptNumber: transactionRef,
+      studentName: updatedStudentObj.name,
+      studentEmail: updatedStudentObj.email,
+      studentId: updatedStudentObj.id,
+      programTitle: updatedStudentObj.programTitle,
+      programType: updatedStudentObj.programType || 'internship',
+      amountPaid: paidAmount,
+      totalPaidAmount: updatedStudentObj.paidAmount,
+      totalFee: updatedStudentObj.totalFee || 35400,
+      baseFee: updatedStudentObj.baseFee || 30000,
+      gstAmount: updatedStudentObj.gstAmount || 5400,
+      paymentDate: todayStr,
+      paymentMethod,
+      remainingBalance: updatedStudentObj.remainingBalance,
+      installmentTitle,
+      address: updatedStudentObj.address || 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
+      phone: updatedStudentObj.phone || '+91 9383445417',
+      academyName: settings.name,
+      studentObj: updatedStudentObj
+    };
 
-      // Create email log
-      const newLog = {
-        id: `log-${Date.now()}`,
-        studentId: updatedStudentObj.id,
-        studentName: updatedStudentObj.name,
-        email: updatedStudentObj.email,
-        templateId: 'tpl-payment-receipt',
-        subject: `Official Receipt #${transactionRef} - Payment Received`,
-        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-        status: 'Delivered',
-        trigger: `Auto-Trigger: Installment Paid (${installmentTitle})`
-      };
+    const newLog = {
+      id: `log-${Date.now()}`,
+      studentId: updatedStudentObj.id,
+      studentName: updatedStudentObj.name,
+      email: updatedStudentObj.email,
+      templateId: 'tpl-payment-receipt',
+      subject: `Official Receipt #${transactionRef} - Payment Received`,
+      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      status: 'Delivered',
+      trigger: `Auto-Trigger: Installment Paid (${installmentTitle})`
+    };
 
-      setEmailLogs((prev) => [newLog, ...prev]);
+    setEmailLogs((prev) => [newLog, ...prev]);
 
-      addToast(`Payment of ${settings.currency}${paidAmount.toLocaleString()} recorded successfully! Remaining Due: ${settings.currency}${updatedStudentObj.remainingBalance.toLocaleString()}`, 'success');
+    addToast(`Payment of ${settings.currency}${paidAmount.toLocaleString()} recorded successfully! Remaining Due: ${settings.currency}${updatedStudentObj.remainingBalance.toLocaleString()}`, 'success');
 
-      // Open receipt preview
-      setActiveReceiptData(receiptData);
-      setIsReceiptModalOpen(true);
-    }
+    // Open receipt preview
+    setActiveReceiptData(receiptData);
+    setIsReceiptModalOpen(true);
+
+    return updatedStudentObj;
   };
 
   // Adjust Fees & Due Amount with automatic milestone re-balancing
@@ -730,69 +738,66 @@ export function AcademyProvider({ children }) {
       installments = null
     } = adjustmentDetails;
 
-    let updatedTargetStudent = null;
+    const targetStudent = students.find((s) => s.id === studentId);
+    if (!targetStudent) return null;
+
+    const previousTotal = targetStudent.totalFee;
+    const previousDue = targetStudent.remainingBalance;
+    const total = Number(newTotalFee);
+    const due = Number(newRemainingBalance);
+    const base = Math.round(total / 1.18);
+    const gst = total - base;
+
+    let updatedInstallments = installments;
+    if (!updatedInstallments) {
+      const existingInstallments = targetStudent.installments || [];
+      const unpaid = existingInstallments.filter((i) => i.status !== 'paid');
+      const unpaidCount = unpaid.length || 1;
+      const perInst = Math.round(due / unpaidCount);
+      let runningDue = due;
+      let unpaidProcessed = 0;
+
+      updatedInstallments = existingInstallments.map((inst) => {
+        if (inst.status === 'paid') return inst;
+        unpaidProcessed += 1;
+        const isLast = unpaidProcessed === unpaidCount;
+        const instAmt = isLast ? runningDue : perInst;
+        runningDue = Math.max(0, runningDue - instAmt);
+
+        return {
+          ...inst,
+          amount: due === 0 ? 0 : instAmt,
+          status: due === 0 ? 'paid' : 'pending'
+        };
+      });
+    }
+
+    const adjustmentRecord = {
+      id: `adj-${Date.now()}`,
+      date: new Date().toISOString().split('T')[0],
+      type: adjustmentType,
+      amount: discountAmount,
+      reason: adjustmentReason || 'Administrative Fee Adjustment',
+      previousTotal,
+      newTotal: total,
+      previousDue,
+      newDue: due,
+      adjustedBy: currentUser?.fullName || currentUser?.username || 'Admin'
+    };
+
+    const updatedTargetStudent = {
+      ...targetStudent,
+      totalFee: total,
+      baseFee: base,
+      gstAmount: gst,
+      remainingBalance: due,
+      feeAdjustment: adjustmentRecord,
+      adjustmentHistory: [...(targetStudent.adjustmentHistory || []), adjustmentRecord],
+      installments: updatedInstallments
+    };
 
     setStudents((prev) =>
-      prev.map((student) => {
-        if (student.id !== studentId) return student;
-
-        const previousTotal = student.totalFee;
-        const previousDue = student.remainingBalance;
-        const total = Number(newTotalFee);
-        const due = Number(newRemainingBalance);
-        const base = Math.round(total / 1.18);
-        const gst = total - base;
-
-        // Auto-rebalance installments if not manually provided
-        let updatedInstallments = installments;
-        if (!updatedInstallments) {
-          const unpaid = student.installments.filter(i => i.status !== 'paid');
-          const unpaidCount = unpaid.length || 1;
-          const perInst = Math.round(due / unpaidCount);
-          let runningDue = due;
-          let unpaidProcessed = 0;
-
-          updatedInstallments = student.installments.map((inst) => {
-            if (inst.status === 'paid') return inst;
-            unpaidProcessed += 1;
-            const isLast = unpaidProcessed === unpaidCount;
-            const instAmt = isLast ? runningDue : perInst;
-            runningDue = Math.max(0, runningDue - instAmt);
-
-            return {
-              ...inst,
-              amount: due === 0 ? 0 : instAmt,
-              status: due === 0 ? 'paid' : 'pending'
-            };
-          });
-        }
-
-        const adjustmentRecord = {
-          id: `adj-${Date.now()}`,
-          date: new Date().toISOString().split('T')[0],
-          type: adjustmentType,
-          amount: discountAmount,
-          reason: adjustmentReason || 'Administrative Fee Adjustment',
-          previousTotal,
-          newTotal: total,
-          previousDue,
-          newDue: due,
-          adjustedBy: currentUser?.fullName || currentUser?.username || 'Admin'
-        };
-
-        updatedTargetStudent = {
-          ...student,
-          totalFee: total,
-          baseFee: base,
-          gstAmount: gst,
-          remainingBalance: due,
-          feeAdjustment: adjustmentRecord,
-          adjustmentHistory: [...(student.adjustmentHistory || []), adjustmentRecord],
-          installments: updatedInstallments
-        };
-
-        return updatedTargetStudent;
-      })
+      prev.map((student) => (student.id === studentId ? updatedTargetStudent : student))
     );
 
     // Sync to backend API asynchronously
@@ -800,14 +805,14 @@ export function AcademyProvider({ children }) {
       await ConvosisApi.adjustFee(studentId, {
         total_fee: newTotalFee,
         remaining_balance: newRemainingBalance,
-        installments: installments || []
+        installments: updatedInstallments || []
       });
     } catch (err) {
       console.warn('Backend fee adjustment sync notice:', err);
     }
 
     addToast(
-      `Fee adjusted for ${updatedTargetStudent?.name || studentId}: Total ${settings.currency}${Number(newTotalFee).toLocaleString()} • Due Amount ${settings.currency}${Number(newRemainingBalance).toLocaleString()}`,
+      `Fee adjusted for ${updatedTargetStudent.name || studentId}: Total ${settings.currency}${Number(newTotalFee).toLocaleString()} • Due Amount ${settings.currency}${Number(newRemainingBalance).toLocaleString()}`,
       'success'
     );
 
@@ -815,10 +820,25 @@ export function AcademyProvider({ children }) {
   };
 
   // Direct student update
-  const updateStudent = (studentId, fieldsToUpdate) => {
+  const updateStudent = async (studentId, fieldsToUpdate) => {
     setStudents((prev) =>
       prev.map((s) => (s.id === studentId ? { ...s, ...fieldsToUpdate } : s))
     );
+
+    const apiPayload = {};
+    if (fieldsToUpdate.enrollmentDate !== undefined) apiPayload.enrollment_date = fieldsToUpdate.enrollmentDate;
+    if (fieldsToUpdate.name !== undefined) apiPayload.name = fieldsToUpdate.name;
+    if (fieldsToUpdate.email !== undefined) apiPayload.email = fieldsToUpdate.email;
+    if (fieldsToUpdate.phone !== undefined) apiPayload.phone = fieldsToUpdate.phone;
+    if (fieldsToUpdate.status !== undefined) apiPayload.status = fieldsToUpdate.status;
+
+    if (Object.keys(apiPayload).length > 0) {
+      try {
+        await ConvosisApi.updateStudent(studentId, apiPayload);
+      } catch (err) {
+        console.warn('Backend student update sync notice:', err);
+      }
+    }
   };
 
   // Add new student enrollment
@@ -1039,58 +1059,90 @@ export function AcademyProvider({ children }) {
     addToast('Program deleted successfully from catalog.', 'info');
   };
 
-  // Mark attendance for a student on a specific date
-  const markAttendance = (date, studentId, programId, status) => {
-    setAttendanceRecords((prev) => {
-      // remove any existing record for this date and student
-      const filtered = prev.filter((r) => !(r.date === date && r.studentId === studentId));
-      return [...filtered, { date, studentId, programId, status }];
-    });
-
-    // Update student's calculated attendance %
-    setTimeout(() => recalculateStudentAttendance(studentId), 50);
+  // Helper to compute attendanceStats from a records list
+  const computeStatsForStudent = (student, recordsList) => {
+    const studentRecords = recordsList.filter((r) => r.studentId === student.id);
+    const total = studentRecords.length;
+    if (total === 0) {
+      return student.attendanceStats || { totalClasses: 0, attended: 0, percentage: 100 };
+    }
+    const attended = studentRecords.filter((r) => r.status === 'present' || r.status === 'late').length;
+    const percentage = Number(((attended / total) * 100).toFixed(1));
+    return { totalClasses: total, attended, percentage };
   };
 
-  // Bulk mark all students in a batch as present
+  // Mark attendance for a student on a specific date
+  const markAttendance = (date, studentId, programId, status) => {
+    const nextRecords = [
+      ...attendanceRecords.filter((r) => !(r.date === date && r.studentId === studentId)),
+      { date, studentId, programId, status }
+    ];
+    setAttendanceRecords(nextRecords);
+
+    setStudents((prev) =>
+      prev.map((student) =>
+        student.id === studentId
+          ? { ...student, attendanceStats: computeStatsForStudent(student, nextRecords) }
+          : student
+      )
+    );
+
+    ConvosisApi.recordAttendanceBulk({
+      records: [{ date, student_id: studentId, program_id: programId, status }]
+    }).catch((err) => {
+      console.warn('Backend attendance sync notice:', err);
+    });
+  };
+
+  // Bulk mark all students in a batch (or 'all' students) as present/absent
   const bulkMarkBatchAttendance = (date, programId, status = 'present') => {
-    const batchStudents = students.filter((s) => s.programId === programId);
-    setAttendanceRecords((prev) => {
-      const studentIds = new Set(batchStudents.map((s) => s.id));
-      const filtered = prev.filter((r) => !(r.date === date && studentIds.has(r.studentId)));
-      const newBatch = batchStudents.map((s) => ({
-        date,
-        studentId: s.id,
-        programId: s.programId,
-        status
-      }));
-      return [...filtered, ...newBatch];
+    const batchStudents = programId === 'all'
+      ? students
+      : students.filter((s) => s.programId === programId);
+    const studentIds = new Set(batchStudents.map((s) => s.id));
+    const newBatch = batchStudents.map((s) => ({
+      date,
+      studentId: s.id,
+      programId: s.programId,
+      status
+    }));
+    const nextRecords = [
+      ...attendanceRecords.filter((r) => !(r.date === date && studentIds.has(r.studentId))),
+      ...newBatch
+    ];
+    setAttendanceRecords(nextRecords);
+
+    setStudents((prev) =>
+      prev.map((student) =>
+        studentIds.has(student.id)
+          ? { ...student, attendanceStats: computeStatsForStudent(student, nextRecords) }
+          : student
+      )
+    );
+
+    ConvosisApi.recordAttendanceBulk({
+      records: newBatch.map((r) => ({
+        date: r.date,
+        student_id: r.studentId,
+        program_id: r.programId,
+        status: r.status
+      }))
+    }).catch((err) => {
+      console.warn('Backend bulk attendance sync notice:', err);
     });
 
-    batchStudents.forEach((s) => recalculateStudentAttendance(s.id));
     addToast(`Marked ${batchStudents.length} students as ${status} for ${date}`, 'success');
   };
 
   // Recalculate attendance stats for a student
-  const recalculateStudentAttendance = (studentId) => {
+  const recalculateStudentAttendance = (studentId, recordsOverride = null) => {
+    const sourceRecords = recordsOverride || attendanceRecords;
     setStudents((prev) =>
-      prev.map((student) => {
-        if (student.id !== studentId) return student;
-        const studentRecords = attendanceRecords.filter((r) => r.studentId === studentId);
-        const total = studentRecords.length;
-        if (total === 0) return student;
-
-        const attended = studentRecords.filter((r) => r.status === 'present' || r.status === 'late').length;
-        const percentage = Number(((attended / total) * 100).toFixed(1));
-
-        return {
-          ...student,
-          attendanceStats: {
-            totalClasses: total,
-            attended,
-            percentage
-          }
-        };
-      })
+      prev.map((student) =>
+        student.id === studentId
+          ? { ...student, attendanceStats: computeStatsForStudent(student, sourceRecords) }
+          : student
+      )
     );
   };
 
@@ -1108,9 +1160,9 @@ export function AcademyProvider({ children }) {
       '{{installment_month}}': student.installments?.find((i) => i.status !== 'paid')?.month || '2',
       '{{remaining_balance}}': student.remainingBalance,
       '{{payment_plan}}': student.paymentMode === 'full' ? 'Full Tuition' : '3-Month Installments',
-      '{{attendance_percentage}}': student.attendanceStats.percentage,
-      '{{total_classes}}': student.attendanceStats.totalClasses,
-      '{{attended_classes}}': student.attendanceStats.attended,
+      '{{attendance_percentage}}': student.attendanceStats?.percentage ?? 100,
+      '{{total_classes}}': student.attendanceStats?.totalClasses ?? 0,
+      '{{attended_classes}}': student.attendanceStats?.attended ?? 0,
       '{{academy_name}}': settings.name
     };
 
@@ -1162,7 +1214,7 @@ export function AcademyProvider({ children }) {
   // Bulk send attendance warnings to students below configured threshold
   const bulkSendAttendanceWarnings = () => {
     const threshold = Number(settings.minAttendanceThreshold) || 75;
-    const lowAttendanceStudents = students.filter((s) => s.attendanceStats.percentage < threshold);
+    const lowAttendanceStudents = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < threshold);
 
     if (lowAttendanceStudents.length === 0) {
       addToast(`All students currently have >= ${threshold}% attendance! No warnings needed.`, 'info');

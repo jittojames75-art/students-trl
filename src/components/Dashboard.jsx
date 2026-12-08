@@ -56,7 +56,7 @@ export default function Dashboard() {
     (s) => s.paymentMode === 'installment' && s.installments.some((i) => i.status === 'overdue')
   );
 
-  const lowAttendanceStudents = students.filter((s) => s.attendanceStats.percentage < 75);
+  const lowAttendanceStudents = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < 75);
 
   // Month 1, Month 2, Month 3 breakdown
   let m1Paid = 0, m1Total = 0;
@@ -399,9 +399,11 @@ export default function Dashboard() {
                 </div>
                 <div className="text-right shrink-0">
                   <div className="font-extrabold text-cyan-700">
-                    {settings.currency}{course.feeStructure.fullAmount}
+                    {settings.currency}{(course.feeStructure?.fullAmount ?? course.fullAmount ?? 17700).toLocaleString()}
                   </div>
-                  <div className="text-[9px] text-slate-400">3x {settings.currency}{course.feeStructure.installmentBreakdown[0].amount}</div>
+                  <div className="text-[9px] text-slate-400">
+                    {course.installmentMonths || course.feeStructure?.installmentMonths || 3}x {settings.currency}{(course.feeStructure?.installmentBreakdown?.[0]?.amount ?? course.installmentAmount ?? 5900).toLocaleString()}
+                  </div>
                 </div>
               </div>
             ))}
@@ -421,7 +423,7 @@ export default function Dashboard() {
                   <div className="text-[10px] text-slate-500">{intern.duration}</div>
                 </div>
                 <div className="text-right shrink-0 font-bold text-indigo-700">
-                  {settings.currency}{intern.feeStructure.fullAmount}
+                  {settings.currency}{(intern.feeStructure?.fullAmount ?? intern.fullAmount ?? 17700).toLocaleString()}
                 </div>
               </div>
             ))}

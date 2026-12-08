@@ -104,13 +104,13 @@ export default function FeeAdjustmentModal() {
     setInputValue(targetDueAmt.toString());
   };
 
-  const handleSave = (openInvoiceAfter = false) => {
+  const handleSave = async (openInvoiceAfter = false) => {
     const finalReason = customReason.trim() ? `${reasonCategory}: ${customReason.trim()}` : reasonCategory;
 
     // Build finalized installments
     let finalInstallments = [];
-    if (distributionMode === 'manual' && manualInstallmentAmounts.length === student.installments.length) {
-      finalInstallments = student.installments.map((inst, idx) => ({
+    if (distributionMode === 'manual' && manualInstallmentAmounts.length === (student.installments?.length || 0)) {
+      finalInstallments = (student.installments || []).map((inst, idx) => ({
         ...inst,
         amount: inst.status === 'paid' ? inst.amount : Number(manualInstallmentAmounts[idx]) || 0
       }));
@@ -119,7 +119,7 @@ export default function FeeAdjustmentModal() {
       const totalUnpaid = unpaidInstallments.length;
       let unpaidSeen = 0;
 
-      finalInstallments = student.installments.map((inst) => {
+      finalInstallments = (student.installments || []).map((inst) => {
         if (inst.status === 'paid') return inst;
         unpaidSeen += 1;
         const isLastUnpaid = unpaidSeen === totalUnpaid;
@@ -134,7 +134,7 @@ export default function FeeAdjustmentModal() {
       });
     }
 
-    const updated = adjustStudentFee(student.id, {
+    const updated = await adjustStudentFee(student.id, {
       newTotalFee: newTotal,
       newRemainingBalance: newDue,
       discountAmount: effectiveDiscount,

@@ -1,5 +1,11 @@
 // Dynamic API base URL: Uses VITE_API_URL in production (Render) or localhost in development
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '');
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '');
+export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api$/, '');
+
+async function parseError(res, fallbackMessage) {
+  const err = await res.json().catch(() => ({}));
+  return err.error || err.detail || fallbackMessage;
+}
 
 /**
  * Convosis Django REST API Client
@@ -132,6 +138,7 @@ export const ConvosisApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ program: programId, ...moduleData })
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to create module'));
     return res.json();
   },
 
@@ -148,6 +155,7 @@ export const ConvosisApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ module: moduleId, ...subData })
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to create submodule'));
     return res.json();
   },
 
@@ -171,6 +179,17 @@ export const ConvosisApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(studentData)
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to create student'));
+    return res.json();
+  },
+
+  async updateStudent(studentId, studentData) {
+    const res = await fetch(`${API_BASE_URL}/students/${studentId}/`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(studentData)
+    });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to update student'));
     return res.json();
   },
 
@@ -191,6 +210,7 @@ export const ConvosisApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to record payment'));
     return res.json();
   },
 
@@ -200,16 +220,18 @@ export const ConvosisApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to adjust fee'));
     return res.json();
   },
 
   // Attendance
   async recordAttendanceBulk(payload) {
-    const res = await fetch(`${API_BASE_URL}/attendance/bulk_mark/`, {
+    const res = await fetch(`${API_BASE_URL}/attendance/bulk-mark/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to record attendance'));
     return res.json();
   },
 
@@ -219,6 +241,7 @@ export const ConvosisApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
+    if (!res.ok) throw new Error(await parseError(res, 'Failed to trigger due reminders'));
     return res.json();
   },
 

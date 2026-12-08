@@ -143,11 +143,9 @@ class LoginSerializer(serializers.Serializer):
 
         user = authenticate(username=username_or_email, password=password)
         if not user:
-            try:
-                user_obj = User.objects.get(email=username_or_email)
+            user_obj = User.objects.filter(email__iexact=username_or_email).first()
+            if user_obj:
                 user = authenticate(username=user_obj.username, password=password)
-            except User.DoesNotExist:
-                user = None
 
         if not user:
             raise serializers.ValidationError("Invalid credentials. Please verify username and password.")

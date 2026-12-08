@@ -29,6 +29,7 @@ export default function StudentsDirectory() {
     students, 
     setStudents,
     currentUser,
+    updateStudent,
     deleteStudent,
     settings, 
     searchTerm, 
@@ -85,17 +86,16 @@ export default function StudentsDirectory() {
     }
 
     // Attendance filter
-    if (attendanceFilter === 'warning' && student.attendanceStats.percentage >= 75) {
+    if (attendanceFilter === 'warning' && (student.attendanceStats?.percentage ?? 100) >= 75) {
       return false;
     }
 
     return true;
   });
 
-  const handleDeleteStudent = (studentId, studentName) => {
+  const handleDeleteStudent = async (studentId, studentName) => {
     if (window.confirm(`Are you sure you want to remove ${studentName}?`)) {
-      setStudents((prev) => prev.filter((s) => s.id !== studentId));
-      addToast(`Removed student record for ${studentName}`, 'info');
+      await deleteStudent(studentId);
       setSelectedStudentDetail(null);
     }
   };
@@ -330,14 +330,14 @@ export default function StudentsDirectory() {
                       {/* Attendance */}
                       <td className="py-2 text-center">
                         <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                          student.attendanceStats.percentage < 75
+                          (student.attendanceStats?.percentage ?? 100) < 75
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : 'bg-emerald-50 text-emerald-700'
                         }`}>
-                          {student.attendanceStats.percentage}%
+                          {student.attendanceStats?.percentage ?? 100}%
                         </span>
                         <div className="text-[9px] text-slate-400 mt-0.5">
-                          {student.attendanceStats.attended}/{student.attendanceStats.totalClasses}
+                          {student.attendanceStats?.attended ?? 0}/{student.attendanceStats?.totalClasses ?? 0}
                         </div>
                       </td>
 
@@ -447,13 +447,26 @@ export default function StudentsDirectory() {
                     <span className="text-xs font-mono opacity-60">({selectedStudentDetail.id})</span>
                   </div>
                   <p className="text-xs opacity-75 mt-0.5">{selectedStudentDetail.email} • {selectedStudentDetail.phone}</p>
-                  <div className="flex items-center gap-2 mt-2">
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/15 text-blue-600">
                       {selectedStudentDetail.programTitle}
                     </span>
-                    <span className="text-[11px] opacity-65">
-                      Enrolled on {selectedStudentDetail.enrollmentDate}
-                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <CalendarCheck className="w-3 h-3 text-cyan-600" />
+                      <span>Admission Date:</span>
+                      <input
+                        type="date"
+                        value={selectedStudentDetail.enrollmentDate || ''}
+                        onChange={async (e) => {
+                          const newDate = e.target.value;
+                          if (!newDate) return;
+                          setSelectedStudentDetail((prev) => (prev ? { ...prev, enrollmentDate: newDate } : prev));
+                          await updateStudent(selectedStudentDetail.id, { enrollmentDate: newDate });
+                          addToast(`Admission date updated to ${newDate}`, 'success');
+                        }}
+                        className="px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-semibold text-slate-800 outline-hidden cursor-pointer"
+                      />
+                    </label>
                   </div>
                 </div>
               </div>
@@ -509,10 +522,10 @@ export default function StudentsDirectory() {
               <div className="p-4 rounded-2xl glass-card border bg-slate-50/50 dark:bg-slate-800/40">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500 block">Attendance Rate</span>
                 <div className="text-2xl font-extrabold text-indigo-600 mt-1">
-                  {selectedStudentDetail.attendanceStats.percentage}%
+                  {selectedStudentDetail.attendanceStats?.percentage ?? 100}%
                 </div>
                 <div className="text-xs opacity-75 mt-1">
-                  {selectedStudentDetail.attendanceStats.attended} of {selectedStudentDetail.attendanceStats.totalClasses} sessions attended
+                  {selectedStudentDetail.attendanceStats?.attended ?? 0} of {selectedStudentDetail.attendanceStats?.totalClasses ?? 0} sessions attended
                 </div>
               </div>
             </div>

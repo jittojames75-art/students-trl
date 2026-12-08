@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAcademy } from '../context/AcademyContext';
-import { ConvosisApi } from '../services/api';
+import { ConvosisApi, API_BASE_URL, BACKEND_ORIGIN } from '../services/api';
 import { 
   ShieldCheck, 
   Users, 
@@ -397,7 +397,7 @@ export default function AdminPanel() {
           </button>
 
           <a
-            href="http://127.0.0.1:8000/admin/"
+            href={`${BACKEND_ORIGIN}/admin/`}
             target="_blank"
             rel="noreferrer"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white shadow-xs transition-all cursor-pointer"
@@ -465,7 +465,7 @@ export default function AdminPanel() {
           <Users className="w-3.5 h-3.5" />
           <span>Users & Staff</span>
           <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200 text-slate-700">
-            {usersList?.length || 2}
+            {usersList?.length ?? 0}
           </span>
         </button>
 
@@ -627,18 +627,18 @@ export default function AdminPanel() {
                 </div>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Running (127.0.0.1:8000)
+                  Running ({BACKEND_ORIGIN.replace(/^https?:\/\//, '')})
                 </span>
               </div>
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <span className="text-slate-500">Framework:</span>
-                  <span className="font-semibold text-slate-700">Django 6.1.2 + REST Framework</span>
+                  <span className="font-semibold text-slate-700">Django + REST Framework</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <span className="text-slate-500">API Gateway:</span>
-                  <span className="font-mono text-[11px] text-cyan-700 font-bold">http://127.0.0.1:8000/api/</span>
+                  <span className="font-mono text-[11px] text-cyan-700 font-bold">{API_BASE_URL}/</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <span className="text-slate-500">Organization API Endpoint:</span>
@@ -1390,16 +1390,16 @@ export default function AdminPanel() {
                   emailLogs.slice(0, 8).map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50/60">
                       <td className="py-2 px-3 font-semibold text-slate-800">
-                        {log.templateName || log.event}
+                        {log.subject || log.templateName || log.event}
                       </td>
-                      <td className="py-2 px-3 text-slate-600">{log.recipientName}</td>
-                      <td className="py-2 px-3 font-mono text-[11px] text-cyan-700">Convosis Engine</td>
+                      <td className="py-2 px-3 text-slate-600">{log.studentName || log.recipientName}</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-cyan-700">{log.trigger || 'Convosis Engine'}</td>
                       <td className="py-2 px-3">
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <Check className="w-3 h-3 text-emerald-600" /> Dispatched
+                          <Check className="w-3 h-3 text-emerald-600" /> {log.status || 'Dispatched'}
                         </span>
                       </td>
-                      <td className="py-2 px-3 text-[11px] text-slate-400">{log.sentAt}</td>
+                      <td className="py-2 px-3 text-[11px] text-slate-400">{log.timestamp || log.sentAt}</td>
                     </tr>
                   ))
                 ) : (

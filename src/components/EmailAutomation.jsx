@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAcademy } from '../context/AcademyContext';
 import { 
   Mail, 
@@ -31,9 +31,17 @@ export default function EmailAutomation() {
 
   const [selectedTemplate, setSelectedTemplate] = useState(emailTemplates[0]);
   const [isEditingTemplate, setIsEditingTemplate] = useState(false);
-  const [editedSubject, setEditedSubject] = useState(emailTemplates[0].subject);
-  const [editedBody, setEditedBody] = useState(emailTemplates[0].body);
+  const [editedSubject, setEditedSubject] = useState(emailTemplates[0]?.subject || '');
+  const [editedBody, setEditedBody] = useState(emailTemplates[0]?.body || '');
   const [previewStudent, setPreviewStudent] = useState(students[0] || null);
+
+  useEffect(() => {
+    if (!previewStudent && students.length > 0) {
+      setPreviewStudent(students[0]);
+    } else if (previewStudent && !students.some((s) => s.id === previewStudent.id)) {
+      setPreviewStudent(students[0] || null);
+    }
+  }, [students, previewStudent]);
 
   // Automation rule toggles
   const [automationRules, setAutomationRules] = useState([
@@ -83,9 +91,9 @@ export default function EmailAutomation() {
       '{{installment_month}}': previewStudent.installments?.find((i) => i.status !== 'paid')?.month || '2',
       '{{remaining_balance}}': previewStudent.remainingBalance,
       '{{payment_plan}}': previewStudent.paymentMode === 'full' ? 'Full Tuition' : '3-Month Installments',
-      '{{attendance_percentage}}': previewStudent.attendanceStats.percentage,
-      '{{total_classes}}': previewStudent.attendanceStats.totalClasses,
-      '{{attended_classes}}': previewStudent.attendanceStats.attended,
+      '{{attendance_percentage}}': previewStudent.attendanceStats?.percentage ?? 100,
+      '{{total_classes}}': previewStudent.attendanceStats?.totalClasses ?? 0,
+      '{{attended_classes}}': previewStudent.attendanceStats?.attended ?? 0,
       '{{receipt_number}}': 'TXN-99824',
       '{{amount_paid}}': 600,
       '{{payment_date}}': new Date().toISOString().split('T')[0],

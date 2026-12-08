@@ -21,7 +21,7 @@ export default function Navigation() {
   ).length;
 
   const attendanceThreshold = Number(settings?.minAttendanceThreshold) || 75;
-  const lowAttendanceCount = students.filter((s) => s.attendanceStats.percentage < attendanceThreshold).length;
+  const lowAttendanceCount = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < attendanceThreshold).length;
   const pendingFeedbackCount = (studentFeedbacks || []).filter((f) => f.status === 'new').length;
 
   // Strict RBAC: Only Super Admin or Admin can see the Admin Panel
