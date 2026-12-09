@@ -12,7 +12,8 @@ services:
     rootDir: backend
     plan: free
     buildCommand: "./build.sh"
-    startCommand: "gunicorn convosis_backend.wsgi:application"
+    startCommand: "gunicorn convosis_backend.wsgi:application --bind 0.0.0.0:$PORT"
+    healthCheckPath: "/api/programs/"
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -26,12 +27,17 @@ services:
         value: "3.11.9"
 
   # 2. React Vite Frontend Static Site
-  - type: static
+  - type: web
     name: convosis-frontend
     runtime: static
-    plan: free
     buildCommand: "npm ci && npm run build"
     staticPublishPath: "dist"
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          name: convosis-backend
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
     routes:
       - type: rewrite
         source: /*
