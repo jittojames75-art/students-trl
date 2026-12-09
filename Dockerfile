@@ -1,15 +1,13 @@
-# Dockerfile for Django + React (Vite) on Render
+# Dockerfile for the Django API on Render.
+# The React frontend is deployed separately as the static service in render.yaml.
 FROM python:3.11-slim
 
-# Install system dependencies and Node.js (v20)
+# Install system dependencies required by psycopg2.
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
-    gcc \
-    ca-certificates curl gnupg && \
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
-    apt-get install -y nodejs && \
+    gcc && \
     rm -rf /var/lib/apt/lists/*
 
 # Set Python environment variables
@@ -19,23 +17,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Create work directory
 WORKDIR /app
 
-# Install Python dependencies (cached layer)
+# Install Python dependencies.
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install Node dependencies (cached layer)
-COPY package.json package-lock.json ./
-RUN npm ci --only=production
-
-# Copy application source code
+# Copy the Django application.
 COPY backend/ ./backend/
-COPY src/ ./src/
-COPY public/ ./public/
-COPY entrypoint.sh ./
-RUN chmod +x entrypoint.sh
+WORKDIR /app/backend
 
-# Expose the port Render provides via $PORT
-EXPOSE $PORT
+# Render provides PORT at runtime; 8000 is convenient for local Docker runs.
+ENV PORT=8000
+EXPOSE 8000
 
-# Use entrypoint to build frontend, run migrations, collect static, then start Gunicorn
-ENTRYPOINT ["./entrypoint.sh"]
+# Run database migrations and collect static assets before starting the API.
+CMD ["sh", "-c", "python manage.py migrate && python manage.py collectstatic --no-input && exec gunicorn convosis_backend.wsgi:application --bind 0.0.0.0:${PORT}"]
