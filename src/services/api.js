@@ -122,6 +122,18 @@ export const ConvosisApi = {
     return res.json();
   },
 
+  async updateProgram(programId, programData) {
+    const res = await fetch(`${API_BASE_URL}/programs/${programId}/`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(programData)
+    });
+    if (!res.ok) {
+      throw new Error(await parseError(res, 'Failed to update program'));
+    }
+    return res.json();
+  },
+
   async deleteProgram(programId) {
     const res = await fetch(`${API_BASE_URL}/programs/${programId}/`, {
       method: 'DELETE'

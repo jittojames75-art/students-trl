@@ -14,7 +14,8 @@ import {
   Receipt,
   Download,
   SlidersHorizontal,
-  Tag
+  Tag,
+  Edit3
 } from 'lucide-react';
 
 export default function FeesManagement() {
@@ -313,15 +314,15 @@ export default function FeesManagement() {
                     </div>
                   </div>
 
-                  {/* Actions: Adjust Fee, Retainer, Tax Invoice */}
+                  {/* Actions: Edit Fees/Installments, Retainer */}
                   <div className="flex items-center gap-1.5 ml-1">
                     <button
-                      onClick={() => openFeeAdjustment(student)}
+                      onClick={() => openFeeAdjustment(student, { initialMode: 'manual' })}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-700 text-white shadow-xs cursor-pointer transition-all"
-                      title="Adjust student fee, apply concession/discount, or set target due amount"
+                      title="Edit all fees, concessions, due amount, and installment milestones"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Adjust Fee</span>
+                      <span>Edit Fees & Installments</span>
                     </button>
 
                     <button
@@ -391,17 +392,26 @@ export default function FeesManagement() {
                       </div>
 
                       {/* Card Action */}
-                      <div className="mt-3 pt-2 border-t border-black/5 dark:border-white/10 flex items-center justify-between">
+                      <div className="mt-3 pt-2 border-t border-black/5 dark:border-white/10 flex items-center justify-between gap-2">
                         {isPaid ? (
-                          <button
-                            onClick={() => handleViewReceipt(student, inst)}
-                            className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <Receipt className="w-3.5 h-3.5" />
-                            <span>View Receipt</span>
-                          </button>
+                          <div className="w-full flex items-center justify-between gap-2">
+                            <button
+                              onClick={() => handleViewReceipt(student, inst)}
+                              className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1 cursor-pointer"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span>View Receipt</span>
+                            </button>
+                            <button
+                              onClick={() => openFeeAdjustment(student, { initialMode: 'manual' })}
+                              className="p-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 cursor-pointer"
+                              title="Edit installment fee or status"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                          </div>
                         ) : (
-                          <div className="w-full flex items-center gap-2">
+                          <div className="w-full flex items-center gap-1.5">
                             <button
                               onClick={() => {
                                 setSelectedStudentForPayment(student);
@@ -411,6 +421,13 @@ export default function FeesManagement() {
                               className="flex-1 py-1.5 px-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all text-center cursor-pointer"
                             >
                               Collect {settings.currency}{inst.amount}
+                            </button>
+                            <button
+                              onClick={() => openFeeAdjustment(student, { initialMode: 'manual' })}
+                              className="p-1.5 rounded-lg border glass-card hover:bg-cyan-50 transition-all cursor-pointer text-cyan-700"
+                              title="Edit installment amount, date, or status"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => {

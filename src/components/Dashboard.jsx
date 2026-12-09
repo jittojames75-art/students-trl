@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useAcademy } from '../context/AcademyContext';
 import { 
   Users, 
@@ -32,51 +32,76 @@ export default function Dashboard() {
     setIsPaymentModalOpen
   } = useAcademy();
 
-  // Financial aggregates
-  const totalCollected = students.reduce((acc, s) => acc + s.paidAmount, 0);
-  const totalReceivables = students.reduce((acc, s) => acc + s.remainingBalance, 0);
-  const totalExpectedRevenue = totalCollected + totalReceivables;
-  const collectionPercentage = totalExpectedRevenue > 0 
-    ? Math.round((totalCollected / totalExpectedRevenue) * 100) 
-    : 100;
+  const {
+    totalCollected,
+    totalReceivables,
+    totalExpectedRevenue,
+    collectionPercentage,
+    overallAttendancePct,
+    courseStudents,
+    internStudents,
+    overdueStudents,
+    lowAttendanceStudents,
+    m1Paid,
+    m1Total,
+    m2Paid,
+    m2Total,
+    m3Paid,
+    m3Total
+  } = useMemo(() => {
+    let collected = 0;
+    let receivables = 0;
+    let attendedSum = 0;
+    let conductedSum = 0;
+    let courseCnt = 0;
+    let internCnt = 0;
+    const overdue = [];
+    const lowAtt = [];
+    let p1 = 0, t1 = 0, p2 = 0, t2 = 0, p3 = 0, t3 = 0;
 
-  // Attendance average
-  const totalClassesAttended = students.reduce((acc, s) => acc + (s.attendanceStats?.attended || 0), 0);
-  const totalClassesConducted = students.reduce((acc, s) => acc + (s.attendanceStats?.totalClasses || 0), 0);
-  const overallAttendancePct = totalClassesConducted > 0 
-    ? ((totalClassesAttended / totalClassesConducted) * 100).toFixed(1) 
-    : '95.0';
-
-  // Counts
-  const courseStudents = students.filter((s) => s.programType === 'course').length;
-  const internStudents = students.filter((s) => s.programType === 'internship').length;
-
-  // Overdue and pending installments
-  const overdueStudents = students.filter(
-    (s) => s.paymentMode === 'installment' && s.installments.some((i) => i.status === 'overdue')
-  );
-
-  const lowAttendanceStudents = students.filter((s) => (s.attendanceStats?.percentage ?? 100) < 75);
-
-  // Month 1, Month 2, Month 3 breakdown
-  let m1Paid = 0, m1Total = 0;
-  let m2Paid = 0, m2Total = 0;
-  let m3Paid = 0, m3Total = 0;
-
-  students.forEach((s) => {
-    s.installments?.forEach((inst) => {
-      if (inst.month === 1) {
-        m1Total += inst.amount;
-        if (inst.status === 'paid') m1Paid += inst.amount;
-      } else if (inst.month === 2) {
-        m2Total += inst.amount;
-        if (inst.status === 'paid') m2Paid += inst.amount;
-      } else if (inst.month === 3) {
-        m3Total += inst.amount;
-        if (inst.status === 'paid') m3Paid += inst.amount;
+    for (const s of students) {
+      collected += Number(s.paidAmount) || 0;
+      receivables += Number(s.remainingBalance) || 0;
+      attendedSum += s.attendanceStats?.attended || 0;
+      conductedSum += s.attendanceStats?.totalClasses || 0;
+      if (s.programType === 'course') courseCnt += 1;
+      if (s.programType === 'internship') internCnt += 1;
+      if (s.paymentMode === 'installment' && s.installments?.some((i) => i.status === 'overdue')) {
+        overdue.push(s);
       }
-    });
-  });
+      if ((s.attendanceStats?.percentage ?? 100) < 75) {
+        lowAtt.push(s);
+      }
+      if (s.installments) {
+        for (const inst of s.installments) {
+          if (inst.month === 1) {
+            t1 += inst.amount;
+            if (inst.status === 'paid') p1 += inst.amount;
+          } else if (inst.month === 2) {
+            t2 += inst.amount;
+            if (inst.status === 'paid') p2 += inst.amount;
+          } else if (inst.month === 3) {
+            t3 += inst.amount;
+            if (inst.status === 'paid') p3 += inst.amount;
+          }
+        }
+      }
+    }
+
+    const expected = collected + receivables;
+    return {
+      totalCollected: collected,
+      totalReceivables: receivables,
+      totalExpectedRevenue: expected,
+      collectionPercentage: expected > 0 ? Math.round((collected / expected) * 100) : 100,
+      overallAttendancePct: conductedSum > 0 ? ((attendedSum / conductedSum) * 100).toFixed(1) : '95.0',
+      courseStudents: courseCnt,
+      internStudents: internCnt,
+      overdueStudents: overdue,
+      lowAttendanceStudents: lowAtt,
+      m1Paid: p1, m1Total: t1, m2Paid: p2, m2Total: t2, m3Paid: p3, m3Total: t3
+    };
+  }, [students]);
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">

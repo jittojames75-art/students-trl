@@ -46,6 +46,25 @@ export default function NewAdmissionModal() {
   const [customTotalFee, setCustomTotalFee] = useState('');
   const [feeDiscount, setFeeDiscount] = useState('');
   const [discountReason, setDiscountReason] = useState('Merit Scholarship');
+  const [customInstallmentMonths, setCustomInstallmentMonths] = useState(3);
+  const [editableInstallments, setEditableInstallments] = useState([]);
+  const [hasCustomInstallments, setHasCustomInstallments] = useState(false);
+
+  const buildDefaultInstallments = (count, totalAmt, baseAmt, gstPct, startDate, curr = '₹') => {
+    const safeCount = Math.max(1, Number(count) || 1);
+    const perMonth = Math.round(totalAmt / safeCount);
+    const basePerMonth = Math.round(baseAmt / safeCount);
+    return Array.from({ length: safeCount }, (_, i) => {
+      const isLast = i === safeCount - 1;
+      const allocated = isLast ? Math.max(0, totalAmt - perMonth * (safeCount - 1)) : perMonth;
+      return {
+        month: i + 1,
+        title: `Month ${i + 1} Installment (Base ${curr}${basePerMonth.toLocaleString()} + ${gstPct}% GST)`,
+        amount: allocated,
+        dueDate: addDaysToIsoDate(startDate, i * 30)
+      };
+    });
+  };
 
   // Reset form with clean state every time modal opens
   useEffect(() => {
@@ -55,13 +74,15 @@ export default function NewAdmissionModal() {
       const firstGstPct = firstProg?.gstPercent || firstProg?.feeStructure?.gstPercent || 18;
       const firstGstAmt = firstProg?.gstAmount || Math.round(firstBase * (firstGstPct / 100));
       const firstFull = firstProg?.fullAmount || firstProg?.feeStructure?.fullAmount || (firstBase + firstGstAmt);
+      const firstMonths = firstProg?.installmentMonths || firstProg?.feeStructure?.installmentMonths || 3;
+      const todayDate = getTodayIsoDate();
 
       setFormData({
         name: '',
         email: '',
         phone: '',
         address: 'Vilayil Veedu, Ellukala , Puthuppally P.O, Kottayam',
-        enrollmentDate: getTodayIsoDate(),
+        enrollmentDate: todayDate,
         programId: firstProg?.id || '',
         paymentMode: 'installment',
         initialPaymentMade: false,
@@ -70,6 +91,11 @@ export default function NewAdmissionModal() {
       setCustomTotalFee(firstProg ? String(firstFull) : '');
       setFeeDiscount('');
       setDiscountReason('Merit Scholarship');
+      setCustomInstallmentMonths(firstMonths);
+      setHasCustomInstallments(false);
+      setEditableInstallments(
+        buildDefaultInstallments(firstMonths, firstFull, firstBase, firstGstPct, todayDate, settings?.currency || '₹')
+      );
     }
   }, [isAdmissionModalOpen, allPrograms.length]);
 
@@ -108,27 +134,24 @@ export default function NewAdmissionModal() {
   const gstPercent = selectedProgram.gstPercent || selectedProgram.feeStructure?.gstPercent || 18;
   const gstAmount = selectedProgram.gstAmount || Math.round(baseFee * (gstPercent / 100));
   const fullAmount = selectedProgram.fullAmount || selectedProgram.feeStructure?.fullAmount || (baseFee + gstAmount); // 17,700
-  const months = selectedProgram.installmentMonths || selectedProgram.feeStructure?.installmentMonths || 3;
+  const months = Math.max(1, Number(customInstallmentMonths) || selectedProgram.installmentMonths || selectedProgram.feeStructure?.installmentMonths || 3);
 
   // Customizable Fees & Concession Calculation
   const currency = settings?.currency || '₹';
   const editablePackageFee = customTotalFee !== '' ? Math.max(0, Number(customTotalFee) || 0) : fullAmount;
   const isCustomFeeModified = customTotalFee !== '' && Number(customTotalFee) !== fullAmount;
   const numDiscount = Math.min(editablePackageFee, Math.max(0, Number(feeDiscount) || 0));
-  const finalTotalFee = Math.max(0, editablePackageFee - numDiscount);
+  const computedNetTotal = Math.max(0, editablePackageFee - numDiscount);
+  const finalTotalFee = (formData.paymentMode === 'installment' && hasCustomInstallments && editableInstallments.length > 0)
+    ? editableInstallments.reduce((acc, item) => acc + (Number(item.amount) || 0), 0)
+    : computedNetTotal;
   const finalBaseFee = Math.round(finalTotalFee / (1 + gstPercent / 100));
   const finalGstAmount = finalTotalFee - finalBaseFee;
   const finalMonthlyAmt = Math.round(finalTotalFee / months);
 
-  const installmentsSchedule = Array.from({ length: months }, (_, i) => {
-    const isLast = i === months - 1;
-    const allocated = isLast ? (finalTotalFee - (finalMonthlyAmt * (months - 1))) : finalMonthlyAmt;
-    return {
-      month: i + 1,
-      title: `Month ${i + 1} Installment (Base ${currency}${Math.round(finalBaseFee / months).toLocaleString()} + ${gstPercent}% GST)`,
-      amount: allocated
-    };
-  });
+  const installmentsSchedule = (hasCustomInstallments && editableInstallments.length === months)
+    ? editableInstallments
+    : buildDefaultInstallments(months, computedNetTotal, Math.round(computedNetTotal / (1 + gstPercent / 100)), gstPercent, formData.enrollmentDate, currency);
 
   const handleProgramChange = (newProgramId) => {
     setFormData((prev) => ({ ...prev, programId: newProgramId }));
@@ -138,8 +161,45 @@ export default function NewAdmissionModal() {
       const nextGstPct = nextProg.gstPercent || nextProg.feeStructure?.gstPercent || 18;
       const nextGstAmt = nextProg.gstAmount || Math.round(nextBase * (nextGstPct / 100));
       const nextFull = nextProg.fullAmount || nextProg.feeStructure?.fullAmount || (nextBase + nextGstAmt);
+      const nextMonths = nextProg.installmentMonths || nextProg.feeStructure?.installmentMonths || 3;
       setCustomTotalFee(String(nextFull));
+      setCustomInstallmentMonths(nextMonths);
+      setHasCustomInstallments(false);
+      setEditableInstallments(
+        buildDefaultInstallments(nextMonths, nextFull, nextBase, nextGstPct, formData.enrollmentDate, currency)
+      );
     }
+  };
+
+  const handleInstallmentCountChange = (nextCount) => {
+    const safeCount = Math.max(1, Math.min(12, Number(nextCount) || 1));
+    setCustomInstallmentMonths(safeCount);
+    setHasCustomInstallments(false);
+    setEditableInstallments(
+      buildDefaultInstallments(safeCount, computedNetTotal, Math.round(computedNetTotal / (1 + gstPercent / 100)), gstPercent, formData.enrollmentDate, currency)
+    );
+  };
+
+  const handleEditInstallmentField = (idx, field, val) => {
+    const baseList = hasCustomInstallments && editableInstallments.length === months
+      ? editableInstallments
+      : installmentsSchedule;
+    const nextList = baseList.map((row, i) => {
+      if (i !== idx) return row;
+      return {
+        ...row,
+        [field]: field === 'amount' ? Math.max(0, Number(val) || 0) : val
+      };
+    });
+    setHasCustomInstallments(true);
+    setEditableInstallments(nextList);
+  };
+
+  const handleAutoSplitInstallments = () => {
+    setHasCustomInstallments(false);
+    setEditableInstallments(
+      buildDefaultInstallments(months, computedNetTotal, Math.round(computedNetTotal / (1 + gstPercent / 100)), gstPercent, formData.enrollmentDate, currency)
+    );
   };
 
   const handleSubmit = async (e, openInvoiceAfter = false) => {
@@ -171,7 +231,7 @@ export default function NewAdmissionModal() {
       }
 
       installments = installmentsSchedule.map((sched, idx) => {
-        const dueStr = addDaysToIsoDate(admissionDate, idx * 30);
+        const dueStr = sched.dueDate || addDaysToIsoDate(admissionDate, idx * 30);
         const isFirstPaid = idx === 0 && formData.initialPaymentMade;
 
         return {
@@ -485,24 +545,75 @@ export default function NewAdmissionModal() {
             </div>
           </div>
 
-          {/* Installment breakdown preview */}
+          {/* Editable Installment Schedule */}
           {formData.paymentMode === 'installment' && (
-            <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-              <div className="font-bold text-[10px] text-slate-600 uppercase tracking-wider">
-                Automated {months}-Month Milestone Breakdown (Base + {gstPercent}% GST)
+            <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-[10px] text-slate-600 uppercase tracking-wider">
+                  Editable {months}-Installment Breakdown
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-[10px] font-semibold text-slate-600 flex items-center gap-1">
+                    <span>Count:</span>
+                    <select
+                      value={months}
+                      onChange={(e) => handleInstallmentCountChange(e.target.value)}
+                      className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold cursor-pointer"
+                    >
+                      {[1, 2, 3, 4, 5, 6, 8, 9, 10, 12].map((n) => (
+                        <option key={n} value={n}>{n}x</option>
+                      ))}
+                    </select>
+                  </label>
+                  {hasCustomInstallments && (
+                    <button
+                      type="button"
+                      onClick={handleAutoSplitInstallments}
+                      className="text-[10px] font-bold text-cyan-700 hover:underline cursor-pointer"
+                    >
+                      Auto-Split
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center text-[10px]">
+
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                 {installmentsSchedule.map((sched, idx) => (
-                  <div key={sched.month} className="p-2 rounded-lg border border-slate-200 bg-white">
-                    <div className="text-slate-400">
-                      Month {sched.month} ({addDaysToIsoDate(formData.enrollmentDate, idx * 30)})
+                  <div
+                    key={sched.month}
+                    className="p-2 rounded-lg border border-slate-200 bg-white grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center"
+                  >
+                    <div className="sm:col-span-5">
+                      <input
+                        type="text"
+                        value={sched.title}
+                        onChange={(e) => handleEditInstallmentField(idx, 'title', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-semibold text-slate-700 outline-hidden"
+                      />
                     </div>
-                    <div className="font-bold text-slate-800 text-xs">₹{sched.amount.toLocaleString()}</div>
+                    <div className="sm:col-span-3 relative">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">{currency}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={sched.amount}
+                        onChange={(e) => handleEditInstallmentField(idx, 'amount', e.target.value)}
+                        className="w-full pl-5 pr-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-900 outline-hidden"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <input
+                        type="date"
+                        value={sched.dueDate}
+                        onChange={(e) => handleEditInstallmentField(idx, 'dueDate', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-700 outline-hidden"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
 
-              <div className="flex items-center gap-2 pt-1.5">
+              <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
                   id="m1Paid"
@@ -511,7 +622,7 @@ export default function NewAdmissionModal() {
                   className="rounded cursor-pointer text-cyan-600"
                 />
                 <label htmlFor="m1Paid" className="cursor-pointer font-semibold text-slate-700">
-                  Collect Month 1 Installment (₹{(installmentsSchedule[0]?.amount || finalMonthlyAmt).toLocaleString()}) immediately upon admission
+                  Collect Month 1 Installment ({currency}{(installmentsSchedule[0]?.amount ?? finalMonthlyAmt).toLocaleString()}) immediately upon admission
                 </label>
               </div>
             </div>

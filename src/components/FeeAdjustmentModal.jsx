@@ -12,7 +12,10 @@ import {
   FileText,
   Sparkles,
   HelpCircle,
-  Tag
+  Tag,
+  Plus,
+  Trash2,
+  Edit3
 } from 'lucide-react';
 
 export default function FeeAdjustmentModal() {
@@ -20,6 +23,7 @@ export default function FeeAdjustmentModal() {
     isFeeAdjustmentModalOpen,
     closeFeeAdjustment,
     selectedStudentForAdjustment,
+    feeAdjustmentInitialMode,
     adjustStudentFee,
     openInvoice,
     settings,
@@ -28,27 +32,40 @@ export default function FeeAdjustmentModal() {
 
   const student = selectedStudentForAdjustment;
 
-  // Adjustment mode: 'discount' | 'target_due' | 'target_total' | 'surcharge'
+  // Adjustment mode: 'discount' | 'target_due' | 'target_total' | 'surcharge' | 'edit_all'
   const [adjustmentMode, setAdjustmentMode] = useState('discount');
   const [inputValue, setInputValue] = useState('');
+  const [editableTotalFee, setEditableTotalFee] = useState('');
+  const [editablePaidAmount, setEditablePaidAmount] = useState('');
   const [reasonCategory, setReasonCategory] = useState('Merit Scholarship');
   const [customReason, setCustomReason] = useState('');
   const [distributionMode, setDistributionMode] = useState('even'); // 'even' | 'manual'
-  const [manualInstallmentAmounts, setManualInstallmentAmounts] = useState([]);
+  const [manualInstallments, setManualInstallments] = useState([]);
 
-  // Reset state when student changes
+  // Reset state when student or initial mode changes
   useEffect(() => {
-    if (student) {
-      setAdjustmentMode('discount');
+    if (student && isFeeAdjustmentModalOpen) {
+      const startManual = feeAdjustmentInitialMode === 'manual';
+      setAdjustmentMode(startManual ? 'edit_all' : 'discount');
       setInputValue('');
-      setReasonCategory('Merit Scholarship');
+      setEditableTotalFee(String(Number(student.totalFee) || 0));
+      setEditablePaidAmount(String(Number(student.paidAmount) || 0));
+      setReasonCategory(startManual ? 'Management Discretion Waiver' : 'Merit Scholarship');
       setCustomReason('');
-      setDistributionMode('even');
-      setManualInstallmentAmounts(
-        student.installments ? student.installments.map(i => i.amount) : []
+      setDistributionMode(startManual ? 'manual' : 'even');
+      setManualInstallments(
+        (student.installments || []).map((i, idx) => ({
+          ...i,
+          month: i.month || idx + 1,
+          title: i.title || `Month ${idx + 1} Installment`,
+          amount: Number(i.amount) || 0,
+          dueDate: i.dueDate || new Date().toISOString().split('T')[0],
+          status: i.status || 'pending',
+          paidDate: i.paidDate || ''
+        }))
       );
     }
-  }, [student]);
+  }, [student, isFeeAdjustmentModalOpen, feeAdjustmentInitialMode]);
 
   if (!isFeeAdjustmentModalOpen || !student) return null;
 
@@ -58,12 +75,18 @@ export default function FeeAdjustmentModal() {
 
   const numInput = Number(inputValue) || 0;
 
-  // Compute newTotal and newDue based on mode
+  // Compute newTotal, newPaid, and newDue based on mode
   let newTotal = currentTotal;
+  let newPaid = currentPaid;
   let newDue = currentDue;
   let effectiveDiscount = 0;
 
-  if (adjustmentMode === 'discount') {
+  if (adjustmentMode === 'edit_all') {
+    newTotal = Math.max(0, Number(editableTotalFee) || 0);
+    newPaid = Math.max(0, Number(editablePaidAmount) || 0);
+    newDue = Math.max(0, newTotal - newPaid);
+    effectiveDiscount = currentTotal - newTotal;
+  } else if (adjustmentMode === 'discount') {
     effectiveDiscount = Math.min(currentDue, Math.max(0, numInput));
     newTotal = Math.max(currentPaid, currentTotal - effectiveDiscount);
     newDue = Math.max(0, newTotal - currentPaid);
@@ -87,6 +110,88 @@ export default function FeeAdjustmentModal() {
   const unpaidCount = unpaidInstallments.length || 1;
   const perInstallmentShare = Math.round(newDue / unpaidCount);
 
+  const manualSumAll = manualInstallments.reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+  const manualSumPaid = manualInstallments
+    .filter((i) => i.status === 'paid')
+    .reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+  const manualSumDue = manualInstallments
+    .filter((i) => i.status !== 'paid')
+    .reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+
+  const handleManualInstChange = (index, field, value) => {
+    setManualInstallments((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== index) return item;
+        const updated = { ...item, [field]: field === 'amount' ? Math.max(0, Number(value) || 0) : value };
+        if (field === 'status' && value === 'paid' && !updated.paidDate) {
+          updated.paidDate = new Date().toISOString().split('T')[0];
+        }
+        if (field === 'status' && value !== 'paid') {
+          updated.paidDate = '';
+        }
+        return updated;
+      })
+    );
+  };
+
+  const handleAddManualInstallment = () => {
+    const nextMonth = manualInstallments.length + 1;
+    const lastDue = manualInstallments[manualInstallments.length - 1]?.dueDate || new Date().toISOString().split('T')[0];
+    const parts = lastDue.split('-').map(Number);
+    const nextDue = parts.length === 3 && !parts.some(Number.isNaN)
+      ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 30)).toISOString().split('T')[0]
+      : new Date().toISOString().split('T')[0];
+
+    setManualInstallments((prev) => [
+      ...prev,
+      {
+        id: `inst-custom-${Date.now()}-${nextMonth}`,
+        month: nextMonth,
+        title: `Month ${nextMonth} Installment`,
+        amount: 0,
+        dueDate: nextDue,
+        status: 'pending',
+        paidDate: ''
+      }
+    ]);
+  };
+
+  const handleRemoveManualInstallment = (index) => {
+    if (manualInstallments.length <= 1) {
+      addToast('At least one installment milestone is required.', 'warning');
+      return;
+    }
+    setManualInstallments((prev) =>
+      prev
+        .filter((_, idx) => idx !== index)
+        .map((item, idx) => ({ ...item, month: idx + 1 }))
+    );
+  };
+
+  const handleSyncTotalsFromInstallments = () => {
+    setAdjustmentMode('edit_all');
+    setEditableTotalFee(String(manualSumAll));
+    setEditablePaidAmount(String(manualSumPaid));
+    addToast(`Synced fees from installments: Total ${settings.currency}${manualSumAll.toLocaleString()} • Paid ${settings.currency}${manualSumPaid.toLocaleString()}`, 'info');
+  };
+
+  const handleEvenSplitManualUnpaid = () => {
+    const unpaidRows = manualInstallments.filter((i) => i.status !== 'paid');
+    if (unpaidRows.length === 0) return;
+    const share = Math.round(newDue / unpaidRows.length);
+    let rem = newDue;
+    let seen = 0;
+    setManualInstallments((prev) =>
+      prev.map((inst) => {
+        if (inst.status === 'paid') return inst;
+        seen += 1;
+        const amt = seen === unpaidRows.length ? rem : share;
+        rem = Math.max(0, rem - amt);
+        return { ...inst, amount: amt };
+      })
+    );
+  };
+
   // Quick preset handlers
   const handlePresetDiscount = (amt) => {
     setAdjustmentMode('discount');
@@ -109,10 +214,12 @@ export default function FeeAdjustmentModal() {
 
     // Build finalized installments
     let finalInstallments = [];
-    if (distributionMode === 'manual' && manualInstallmentAmounts.length === (student.installments?.length || 0)) {
-      finalInstallments = (student.installments || []).map((inst, idx) => ({
+    if (distributionMode === 'manual') {
+      finalInstallments = manualInstallments.map((inst, idx) => ({
         ...inst,
-        amount: inst.status === 'paid' ? inst.amount : Number(manualInstallmentAmounts[idx]) || 0
+        month: idx + 1,
+        amount: Math.max(0, Number(inst.amount) || 0),
+        paidDate: inst.status === 'paid' ? (inst.paidDate || new Date().toISOString().split('T')[0]) : null
       }));
     } else {
       let runningDue = newDue;
@@ -136,11 +243,13 @@ export default function FeeAdjustmentModal() {
 
     const updated = await adjustStudentFee(student.id, {
       newTotalFee: newTotal,
+      newPaidAmount: newPaid,
       newRemainingBalance: newDue,
       discountAmount: effectiveDiscount,
       adjustmentReason: finalReason,
       adjustmentType: adjustmentMode,
-      installments: finalInstallments
+      installments: finalInstallments,
+      replaceInstallments: true
     });
 
     closeFeeAdjustment();
@@ -233,7 +342,7 @@ export default function FeeAdjustmentModal() {
           <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
             Select Adjustment Method
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-xs">
             <button
               type="button"
               onClick={() => { setAdjustmentMode('discount'); setInputValue(''); }}
@@ -244,10 +353,10 @@ export default function FeeAdjustmentModal() {
               }`}
             >
               <div className="font-bold flex items-center justify-between">
-                <span>Concession / Discount</span>
+                <span>Discount</span>
                 <span>(-)</span>
               </div>
-              <div className="text-[10px] opacity-80 mt-0.5">Scholarship or waiver</div>
+              <div className="text-[10px] opacity-80 mt-0.5">Scholarship / waiver</div>
             </button>
 
             <button
@@ -260,10 +369,10 @@ export default function FeeAdjustmentModal() {
               }`}
             >
               <div className="font-bold flex items-center justify-between">
-                <span>Set Due Amount</span>
+                <span>Set Due</span>
                 <span>(=)</span>
               </div>
-              <div className="text-[10px] opacity-80 mt-0.5">Directly set target due</div>
+              <div className="text-[10px] opacity-80 mt-0.5">Target due amount</div>
             </button>
 
             <button
@@ -276,10 +385,10 @@ export default function FeeAdjustmentModal() {
               }`}
             >
               <div className="font-bold flex items-center justify-between">
-                <span>Set Total Fee</span>
-                <span>(₹)</span>
+                <span>Set Total</span>
+                <span>({settings.currency})</span>
               </div>
-              <div className="text-[10px] opacity-80 mt-0.5">Directly set package fee</div>
+              <div className="text-[10px] opacity-80 mt-0.5">Package fee</div>
             </button>
 
             <button
@@ -292,15 +401,86 @@ export default function FeeAdjustmentModal() {
               }`}
             >
               <div className="font-bold flex items-center justify-between">
-                <span>Extra / Surcharge</span>
+                <span>Surcharge</span>
                 <span>(+)</span>
               </div>
-              <div className="text-[10px] opacity-80 mt-0.5">Exam, cert, or late fee</div>
+              <div className="text-[10px] opacity-80 mt-0.5">Exam / ext. fee</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAdjustmentMode('edit_all');
+                setEditableTotalFee(String(currentTotal));
+                setEditablePaidAmount(String(currentPaid));
+                setDistributionMode('manual');
+              }}
+              className={`p-2 rounded-xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-1 ${
+                adjustmentMode === 'edit_all'
+                  ? 'bg-cyan-600 text-white border-cyan-600 shadow-xs font-bold'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-cyan-400'
+              }`}
+            >
+              <div className="font-bold flex items-center justify-between">
+                <span>Edit All</span>
+                <Edit3 className="w-3 h-3" />
+              </div>
+              <div className="text-[10px] opacity-80 mt-0.5">All fees & schedule</div>
             </button>
           </div>
         </div>
 
         {/* Input Field & Quick Presets */}
+        {adjustmentMode === 'edit_all' ? (
+          <div className="p-3.5 rounded-xl border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/30 dark:bg-cyan-950/15 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Direct Fee Amounts Editor (Total & Paid)
+              </span>
+              <button
+                type="button"
+                onClick={handleSyncTotalsFromInstallments}
+                className="text-[10px] font-bold text-cyan-700 hover:text-cyan-900 underline cursor-pointer"
+              >
+                Sync from Installments ({settings.currency}{manualSumAll.toLocaleString()})
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  Total Program Fee ({settings.currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editableTotalFee}
+                  onChange={(e) => setEditableTotalFee(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-xs outline-hidden focus:border-cyan-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  Paid Amount ({settings.currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editablePaidAmount}
+                  onChange={(e) => setEditablePaidAmount(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-emerald-700 text-xs outline-hidden focus:border-cyan-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  Computed Balance Due
+                </label>
+                <div className="w-full px-3 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200 font-extrabold text-amber-700 text-xs">
+                  {settings.currency}{newDue.toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="p-3.5 rounded-xl border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/30 dark:bg-cyan-950/15 space-y-3">
           <div>
             <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1">
@@ -470,8 +650,7 @@ export default function FeeAdjustmentModal() {
             )}
           </div>
         </div>
-
-        {/* Reason / Administrative Note */}
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           <div>
             <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
@@ -536,8 +715,12 @@ export default function FeeAdjustmentModal() {
               <tr>
                 <td className="py-2 px-3 font-medium text-slate-700 dark:text-slate-300">Paid to Date</td>
                 <td className="py-2 px-3 font-semibold text-emerald-600">{settings.currency}{currentPaid.toLocaleString()}</td>
-                <td className="py-2 px-3 font-semibold text-emerald-600">{settings.currency}{currentPaid.toLocaleString()}</td>
-                <td className="py-2 px-3 text-right text-slate-400">Locked (Paid)</td>
+                <td className="py-2 px-3 font-semibold text-emerald-600">{settings.currency}{newPaid.toLocaleString()}</td>
+                <td className={`py-2 px-3 text-right font-bold ${newPaid !== currentPaid ? 'text-cyan-700' : 'text-slate-400'}`}>
+                  {newPaid > currentPaid && `+${settings.currency}${(newPaid - currentPaid).toLocaleString()}`}
+                  {newPaid < currentPaid && `-${settings.currency}${(currentPaid - newPaid).toLocaleString()}`}
+                  {newPaid === currentPaid && 'Unchanged'}
+                </td>
               </tr>
               <tr className="bg-amber-50/40 dark:bg-amber-950/20 font-bold">
                 <td className="py-2.5 px-3 text-amber-900 dark:text-amber-200">Remaining Due Amount</td>
@@ -555,55 +738,179 @@ export default function FeeAdjustmentModal() {
           </table>
         </div>
 
-        {/* Installment Milestone Redistribution Preview */}
-        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
+        {/* Installment Milestone Redistribution & Manual Editor */}
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-              <span>Installment Re-balancing ({student.installments?.length || 0} Milestones)</span>
+              <span>
+                Installment Schedule ({distributionMode === 'manual' ? manualInstallments.length : (student.installments?.length || 0)} Milestones)
+              </span>
             </span>
-            <span className="text-[10px] text-slate-500">
-              {newDue === 0 ? 'All milestones will be marked Settled' : `Even distribution of ₹${newDue.toLocaleString()} across remaining ${unpaidCount} unpaid milestone(s)`}
-            </span>
+
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDistributionMode('even')}
+                className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer transition-all ${
+                  distributionMode === 'even'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Auto-Balance
+              </button>
+              <button
+                type="button"
+                onClick={() => setDistributionMode('manual')}
+                className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer transition-all ${
+                  distributionMode === 'manual'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Edit All Installments
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {student.installments?.map((inst, idx) => {
-              const isPaid = inst.status === 'paid';
-              const targetAmt = isPaid ? inst.amount : (newDue === 0 ? 0 : perInstallmentShare);
-
-              return (
-                <div
-                  key={inst.id || idx}
-                  className={`p-2.5 rounded-lg border text-xs flex flex-col justify-between ${
-                    isPaid
-                      ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-slate-800 dark:text-slate-200 text-[11px] truncate">
-                      {inst.title || `Month ${inst.month}`}
-                    </span>
-                    {isPaid ? (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
-                        Paid
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200">
-                        Pending
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-baseline justify-between mt-1">
-                    <span className="text-[10px] text-slate-400">Amount:</span>
-                    <span className={`font-bold ${isPaid ? 'text-emerald-700' : 'text-slate-900 dark:text-slate-100'}`}>
-                      {settings.currency}{targetAmt.toLocaleString()}
-                    </span>
-                  </div>
+          {distributionMode === 'manual' ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <span className="text-slate-600 dark:text-slate-300">
+                  Sum: <strong>{settings.currency}{manualSumAll.toLocaleString()}</strong> • Paid: <strong className="text-emerald-700">{settings.currency}{manualSumPaid.toLocaleString()}</strong> • Unpaid: <strong className="text-amber-700">{settings.currency}{manualSumDue.toLocaleString()}</strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEvenSplitManualUnpaid}
+                    className="text-cyan-700 hover:underline font-bold cursor-pointer"
+                  >
+                    Auto-Split Due
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSyncTotalsFromInstallments}
+                    className="text-emerald-700 hover:underline font-bold cursor-pointer"
+                  >
+                    Sync Totals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddManualInstallment}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-700 text-white font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add</span>
+                  </button>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                {manualInstallments.map((inst, idx) => (
+                  <div
+                    key={inst.id || idx}
+                    className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                  >
+                    <div className="sm:col-span-4">
+                      <label className="text-[9px] font-bold uppercase text-slate-400 block">Title</label>
+                      <input
+                        type="text"
+                        value={inst.title}
+                        onChange={(e) => handleManualInstChange(idx, 'title', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-[11px] font-semibold outline-hidden"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="text-[9px] font-bold uppercase text-slate-400 block">Amount ({settings.currency})</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={inst.amount}
+                        onChange={(e) => handleManualInstChange(idx, 'amount', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold outline-hidden"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="text-[9px] font-bold uppercase text-slate-400 block">Due Date</label>
+                      <input
+                        type="date"
+                        value={inst.dueDate || ''}
+                        onChange={(e) => handleManualInstChange(idx, 'dueDate', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-[11px] outline-hidden"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="text-[9px] font-bold uppercase text-slate-400 block">Status</label>
+                      <select
+                        value={inst.status}
+                        onChange={(e) => handleManualInstChange(idx, 'status', e.target.value)}
+                        className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold outline-hidden cursor-pointer"
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="paid">Paid</option>
+                        <option value="overdue">Overdue</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-1 flex justify-end pt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveManualInstallment(idx)}
+                        className="p-1 rounded text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        title="Remove installment row"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="text-[10px] text-slate-500">
+                {newDue === 0 ? 'All milestones will be marked Settled' : `Even distribution of ${settings.currency}${newDue.toLocaleString()} across remaining ${unpaidCount} unpaid milestone(s)`}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {student.installments?.map((inst, idx) => {
+                  const isPaid = inst.status === 'paid';
+                  const targetAmt = isPaid ? inst.amount : (newDue === 0 ? 0 : perInstallmentShare);
+
+                  return (
+                    <div
+                      key={inst.id || idx}
+                      className={`p-2.5 rounded-lg border text-xs flex flex-col justify-between ${
+                        isPaid
+                          ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 text-[11px] truncate">
+                          {inst.title || `Month ${inst.month}`}
+                        </span>
+                        {isPaid ? (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
+                            Paid
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200">
+                            Pending
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-baseline justify-between mt-1">
+                        <span className="text-[10px] text-slate-400">Amount:</span>
+                        <span className={`font-bold ${isPaid ? 'text-emerald-700' : 'text-slate-900 dark:text-slate-100'}`}>
+                          {settings.currency}{targetAmt.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Modal Action Controls */}

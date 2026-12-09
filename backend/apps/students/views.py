@@ -170,10 +170,11 @@ class StudentViewSet(viewsets.ModelViewSet):
             remaining_balance=student.remaining_balance
         )
 
+        refreshed_student = Student.objects.prefetch_related('installments').get(pk=student.pk)
         return Response({
             'message': 'Payment settled and receipt generated',
             'receipt': PaymentReceiptSerializer(receipt).data,
-            'student': StudentSerializer(student).data
+            'student': StudentSerializer(refreshed_student).data
         })
 
     @action(detail=True, methods=['post'], url_path='adjust-fee')
@@ -181,8 +182,10 @@ class StudentViewSet(viewsets.ModelViewSet):
     def adjust_fee(self, request, pk=None):
         student = self.get_object()
         new_total_fee = request.data.get('total_fee')
+        new_paid_amount = request.data.get('paid_amount')
         new_remaining_balance = request.data.get('remaining_balance')
         installments_data = request.data.get('installments', [])
+        replace_installments = bool(request.data.get('replace_installments', False))
         if not isinstance(installments_data, list):
             return Response({'error': 'installments must be a list'}, status=status.HTTP_400_BAD_REQUEST)
         for index, inst_data in enumerate(installments_data):
@@ -197,31 +200,68 @@ class StudentViewSet(viewsets.ModelViewSet):
                 )
 
         if new_total_fee is not None:
-            student.total_fee = _to_decimal(new_total_fee)
+            student.total_fee = max(Decimal('0'), _to_decimal(new_total_fee))
+        if new_paid_amount is not None:
+            student.paid_amount = max(Decimal('0'), _to_decimal(new_paid_amount))
         if new_remaining_balance is not None:
             student.remaining_balance = max(Decimal('0'), _to_decimal(new_remaining_balance))
         else:
             student.remaining_balance = max(Decimal('0'), _to_decimal(student.total_fee) - _to_decimal(student.paid_amount))
         student.save()
 
-        for inst_data in installments_data:
+        kept_ids = []
+        for idx, inst_data in enumerate(installments_data):
             inst_id = inst_data.get('id')
-            if inst_id:
-                try:
-                    inst = student.installments.get(id=inst_id)
-                    if 'amount' in inst_data:
-                        inst.amount = _to_decimal(inst_data['amount'])
-                    if 'status' in inst_data:
-                        inst.status = inst_data['status']
-                    if 'title' in inst_data:
-                        inst.title = inst_data['title']
-                    inst.save()
-                except Installment.DoesNotExist:
-                    pass
+            inst = None
+            if isinstance(inst_id, int) or (isinstance(inst_id, str) and inst_id.isdigit()):
+                inst = student.installments.filter(id=int(inst_id)).first()
 
+            due_val = inst_data.get('dueDate') or inst_data.get('due_date') or date.today()
+            paid_val = inst_data.get('paidDate') if 'paidDate' in inst_data else inst_data.get('paid_date')
+            if paid_val == '':
+                paid_val = None
+
+            if inst is not None:
+                if 'amount' in inst_data:
+                    inst.amount = _to_decimal(inst_data['amount'])
+                if 'status' in inst_data:
+                    inst.status = inst_data['status']
+                if 'title' in inst_data:
+                    inst.title = inst_data['title']
+                if 'month' in inst_data:
+                    inst.month = int(inst_data['month'] or (idx + 1))
+                if 'dueDate' in inst_data or 'due_date' in inst_data:
+                    inst.due_date = due_val
+                if 'paidDate' in inst_data or 'paid_date' in inst_data:
+                    inst.paid_date = paid_val
+                if 'method' in inst_data or 'payment_method' in inst_data:
+                    inst.payment_method = inst_data.get('method') or inst_data.get('payment_method') or None
+                if 'note' in inst_data:
+                    inst.note = inst_data.get('note', '')
+                inst.save()
+                kept_ids.append(inst.id)
+            elif replace_installments:
+                created_inst = Installment.objects.create(
+                    student=student,
+                    month=int(inst_data.get('month') or (idx + 1)),
+                    title=inst_data.get('title') or f"Month {idx + 1} Installment",
+                    amount=_to_decimal(inst_data.get('amount', 0)),
+                    due_date=due_val,
+                    status=inst_data.get('status', 'pending'),
+                    paid_date=paid_val,
+                    transaction_ref=inst_data.get('transactionRef') or inst_data.get('transaction_ref') or None,
+                    payment_method=inst_data.get('method') or inst_data.get('payment_method') or None,
+                    note=inst_data.get('note', ''),
+                )
+                kept_ids.append(created_inst.id)
+
+        if replace_installments:
+            student.installments.exclude(id__in=kept_ids).delete()
+
+        refreshed_student = Student.objects.prefetch_related('installments').get(pk=student.pk)
         return Response({
             'message': 'Fee and due amount adjusted successfully',
-            'student': StudentSerializer(student).data
+            'student': StudentSerializer(refreshed_student).data
         })
 
 

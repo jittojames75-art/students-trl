@@ -1,13 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
-
-// Configure PDF.js worker
-if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
-}
-
 /**
  * Process an uploaded signature file (supports PDF, PNG, JPG, JPEG, SVG, WebP)
  * Converts to high-resolution PNG data URL for crisp rendering and print output.
@@ -38,6 +28,14 @@ export async function processSignatureFile(file) {
  * Render first page of PDF onto an offscreen canvas and return high-res PNG data URL
  */
 async function convertPdfPageToImage(file) {
+  const pdfjsLib = await import('pdfjs-dist/build/pdf.mjs');
+  if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+      'pdfjs-dist/build/pdf.worker.min.mjs',
+      import.meta.url
+    ).toString();
+  }
+
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;

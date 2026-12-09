@@ -134,6 +134,36 @@ class AcademyLifecycleAPITests(APITestCase):
         self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_res.data['enrollment_date'], '2026-11-15')
 
+        # 4c. Edit all fees & installments + add extension installment
+        full_edit_res = self.client.post(
+            '/api/students/STU-9001/adjust-fee/',
+            {
+                'total_fee': 20900,
+                'paid_amount': 5900,
+                'remaining_balance': 15000,
+                'replace_installments': True,
+                'installments': [
+                    {'id': inst1_id, 'month': 1, 'title': 'Month 1 Edited', 'amount': 5900, 'dueDate': '2026-12-08', 'status': 'paid'},
+                    {'month': 2, 'title': 'Month 2 Custom', 'amount': 10000, 'dueDate': '2027-01-10', 'status': 'pending'},
+                    {'month': 3, 'title': 'Extension (+1 Mo)', 'amount': 5000, 'dueDate': '2027-02-15', 'status': 'pending'},
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(full_edit_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(full_edit_res.data['student']['installments']), 3)
+        self.assertEqual(full_edit_res.data['student']['installments'][0]['title'], 'Month 1 Edited')
+        self.assertEqual(float(full_edit_res.data['student']['installments'][2]['amount']), 5000.0)
+
+        # 4d. Extend program duration & fees via PATCH
+        ext_prog_res = self.client.patch(
+            f'/api/programs/{program_id}/',
+            {'duration': '6 Months', 'installment_months': 4},
+            format='json',
+        )
+        self.assertEqual(ext_prog_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(ext_prog_res.data['duration'], '6 Months')
+
         # 5. Bulk Mark Attendance & Query Filter
         att_res = self.client.post(
             '/api/attendance/bulk-mark/',

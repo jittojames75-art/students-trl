@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import {
   INITIAL_COURSES,
   INITIAL_INTERNSHIPS,
@@ -10,9 +10,35 @@ import {
   OFFICIAL_CONVOSIS_PROGRAM_TEMPLATES
 } from '../data/initialData';
 import { ConvosisApi } from '../services/api';
-import confetti from 'canvas-confetti';
 
 const AcademyContext = createContext();
+
+function launchConfetti() {
+  import('canvas-confetti')
+    .then((mod) => {
+      const fn = mod.default || mod;
+      fn({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
+    })
+    .catch(() => {});
+}
+
+function useDebouncedLocalStorage(key, value, delay = 180) {
+  const isFirstMount = useRef(true);
+  useEffect(() => {
+    if (isFirstMount.current) {
+      isFirstMount.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // ignore quota errors
+      }
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [key, value, delay]);
+}
 
 export function AcademyProvider({ children }) {
   // Fixed permanent Minimal Light Theme
@@ -285,16 +311,19 @@ export function AcademyProvider({ children }) {
   // Fee Adjustment & Due Amount Modal State
   const [isFeeAdjustmentModalOpen, setIsFeeAdjustmentModalOpen] = useState(false);
   const [selectedStudentForAdjustment, setSelectedStudentForAdjustment] = useState(null);
+  const [feeAdjustmentInitialMode, setFeeAdjustmentInitialMode] = useState('discount');
 
-  const openFeeAdjustment = (student) => {
+  const openFeeAdjustment = (student, options = {}) => {
     if (!student) return;
     setSelectedStudentForAdjustment(student);
+    setFeeAdjustmentInitialMode(options.initialMode || 'discount');
     setIsFeeAdjustmentModalOpen(true);
   };
 
   const closeFeeAdjustment = () => {
     setIsFeeAdjustmentModalOpen(false);
     setSelectedStudentForAdjustment(null);
+    setFeeAdjustmentInitialMode('discount');
   };
 
   const [isComposeEmailOpen, setIsComposeEmailOpen] = useState(false);
@@ -344,50 +373,18 @@ export function AcademyProvider({ children }) {
     localStorage.setItem('nexus_theme', theme);
   }, [theme]);
 
-  // Sync to local storage
-  useEffect(() => {
-    localStorage.setItem('nexus_students', JSON.stringify(students));
-  }, [students]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_courses', JSON.stringify(courses));
-  }, [courses]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_internships', JSON.stringify(internships));
-  }, [internships]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_dual_programs', JSON.stringify(dualPrograms));
-  }, [dualPrograms]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_email_logs', JSON.stringify(emailLogs));
-  }, [emailLogs]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_attendance', JSON.stringify(attendanceRecords));
-  }, [attendanceRecords]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_templates', JSON.stringify(emailTemplates));
-  }, [emailTemplates]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_settings', JSON.stringify(settings));
-  }, [settings]);
-
-  useEffect(() => {
-    localStorage.setItem('convosis_organization', JSON.stringify(organization));
-  }, [organization]);
-
-  useEffect(() => {
-    localStorage.setItem('nexus_student_feedbacks', JSON.stringify(studentFeedbacks));
-  }, [studentFeedbacks]);
-
-  useEffect(() => {
-    localStorage.setItem('convosis_active_sessions', JSON.stringify(activeSessions));
-  }, [activeSessions]);
+  // Sync to local storage (debounced to prevent main-thread JSON serialization lag)
+  useDebouncedLocalStorage('nexus_students', students);
+  useDebouncedLocalStorage('nexus_courses', courses);
+  useDebouncedLocalStorage('nexus_internships', internships);
+  useDebouncedLocalStorage('nexus_dual_programs', dualPrograms);
+  useDebouncedLocalStorage('nexus_email_logs', emailLogs);
+  useDebouncedLocalStorage('nexus_attendance', attendanceRecords);
+  useDebouncedLocalStorage('nexus_templates', emailTemplates);
+  useDebouncedLocalStorage('nexus_settings', settings);
+  useDebouncedLocalStorage('convosis_organization', organization);
+  useDebouncedLocalStorage('nexus_student_feedbacks', studentFeedbacks);
+  useDebouncedLocalStorage('convosis_active_sessions', activeSessions);
 
   // Normalize backend feedback shape to frontend camelCase
   const mapBackendFeedback = (fb) => ({
@@ -671,16 +668,8 @@ export function AcademyProvider({ children }) {
       console.warn('Backend payment sync notice:', err);
     }
 
-    // Launch celebratory confetti for payment
-    try {
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.7 }
-      });
-    } catch (e) {
-      // ignore
-    }
+    // Launch celebratory confetti for payment (lazy loaded)
+    launchConfetti();
 
     const receiptData = {
       receiptNumber: transactionRef,
@@ -727,15 +716,17 @@ export function AcademyProvider({ children }) {
     return updatedStudentObj;
   };
 
-  // Adjust Fees & Due Amount with automatic milestone re-balancing
+  // Adjust Fees & Due Amount with automatic or manual milestone editing
   const adjustStudentFee = async (studentId, adjustmentDetails) => {
     const {
       newTotalFee,
+      newPaidAmount = null,
       newRemainingBalance,
       discountAmount = 0,
       adjustmentReason = '',
       adjustmentType = 'discount',
-      installments = null
+      installments = null,
+      replaceInstallments = true
     } = adjustmentDetails;
 
     const targetStudent = students.find((s) => s.id === studentId);
@@ -743,8 +734,11 @@ export function AcademyProvider({ children }) {
 
     const previousTotal = targetStudent.totalFee;
     const previousDue = targetStudent.remainingBalance;
-    const total = Number(newTotalFee);
-    const due = Number(newRemainingBalance);
+    const total = Math.max(0, Number(newTotalFee));
+    const paid = newPaidAmount !== null && newPaidAmount !== undefined
+      ? Math.max(0, Number(newPaidAmount))
+      : (Number(targetStudent.paidAmount) || 0);
+    const due = Math.max(0, Number(newRemainingBalance));
     const base = Math.round(total / 1.18);
     const gst = total - base;
 
@@ -777,7 +771,7 @@ export function AcademyProvider({ children }) {
       date: new Date().toISOString().split('T')[0],
       type: adjustmentType,
       amount: discountAmount,
-      reason: adjustmentReason || 'Administrative Fee Adjustment',
+      reason: adjustmentReason || 'Administrative Fee & Installment Update',
       previousTotal,
       newTotal: total,
       previousDue,
@@ -788,6 +782,7 @@ export function AcademyProvider({ children }) {
     const updatedTargetStudent = {
       ...targetStudent,
       totalFee: total,
+      paidAmount: paid,
       baseFee: base,
       gstAmount: gst,
       remainingBalance: due,
@@ -803,20 +798,121 @@ export function AcademyProvider({ children }) {
     // Sync to backend API asynchronously
     try {
       await ConvosisApi.adjustFee(studentId, {
-        total_fee: newTotalFee,
-        remaining_balance: newRemainingBalance,
-        installments: updatedInstallments || []
+        total_fee: total,
+        paid_amount: paid,
+        remaining_balance: due,
+        installments: updatedInstallments || [],
+        replace_installments: replaceInstallments
       });
     } catch (err) {
       console.warn('Backend fee adjustment sync notice:', err);
     }
 
     addToast(
-      `Fee adjusted for ${updatedTargetStudent.name || studentId}: Total ${settings.currency}${Number(newTotalFee).toLocaleString()} • Due Amount ${settings.currency}${Number(newRemainingBalance).toLocaleString()}`,
+      `Fee updated for ${updatedTargetStudent.name || studentId}: Total ${settings.currency}${total.toLocaleString()} • Paid ${settings.currency}${paid.toLocaleString()} • Due ${settings.currency}${due.toLocaleString()}`,
       'success'
     );
 
     return updatedTargetStudent;
+  };
+
+  // Extend an enrolled student's course or internship duration (with optional extra fee & installment)
+  const extendStudentProgram = async (studentId, extensionDetails) => {
+    const {
+      extraMonths = 1,
+      durationLabel = '',
+      extraFee = 0,
+      dueDate = '',
+      reason = '',
+      addInstallment = true
+    } = extensionDetails;
+
+    const targetStudent = students.find((s) => s.id === studentId);
+    if (!targetStudent) return null;
+
+    const addedMonths = Math.max(0, Number(extraMonths) || 0);
+    const addedFee = Math.max(0, Number(extraFee) || 0);
+    const currentExtendedMonths = Number(targetStudent.extendedMonths) || 0;
+    const newExtendedMonths = currentExtendedMonths + addedMonths;
+    const extLabel = durationLabel || (addedMonths > 0 ? `+${addedMonths} Month${addedMonths > 1 ? 's' : ''}` : 'Extended');
+
+    const newTotalFee = (Number(targetStudent.totalFee) || 0) + addedFee;
+    const currentPaid = Number(targetStudent.paidAmount) || 0;
+    const newRemaining = Math.max(0, newTotalFee - currentPaid);
+    const newBase = Math.round(newTotalFee / 1.18);
+    const newGst = newTotalFee - newBase;
+
+    const existingInstallments = targetStudent.installments || [];
+    let updatedInstallments = [...existingInstallments];
+
+    if (addInstallment && (addedFee > 0 || addedMonths > 0)) {
+      const lastDueStr = existingInstallments[existingInstallments.length - 1]?.dueDate || targetStudent.enrollmentDate || new Date().toISOString().split('T')[0];
+      const baseParts = lastDueStr.split('-').map(Number);
+      const fallbackDue = baseParts.length === 3 && !baseParts.some(Number.isNaN)
+        ? new Date(Date.UTC(baseParts[0], baseParts[1] - 1, baseParts[2] + 30)).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0];
+
+      updatedInstallments.push({
+        id: `inst-ext-${Date.now()}`,
+        month: existingInstallments.length + 1,
+        title: `Extension (${extLabel})${reason ? ` - ${reason}` : ''}`,
+        amount: addedFee,
+        dueDate: dueDate || fallbackDue,
+        status: addedFee === 0 ? 'paid' : 'pending',
+        paidDate: addedFee === 0 ? new Date().toISOString().split('T')[0] : null,
+        transactionRef: null,
+        method: null
+      });
+    }
+
+    const extRecord = {
+      id: `ext-${Date.now()}`,
+      date: new Date().toISOString().split('T')[0],
+      extraMonths: addedMonths,
+      label: extLabel,
+      extraFee: addedFee,
+      reason: reason || `Program Extension (${extLabel})`,
+      extendedBy: currentUser?.fullName || currentUser?.username || 'Admin'
+    };
+
+    const updatedStudent = {
+      ...targetStudent,
+      extendedMonths: newExtendedMonths,
+      extensionLabel: `+${newExtendedMonths} Mo Extended`,
+      programExtension: extRecord,
+      extensionHistory: [...(targetStudent.extensionHistory || []), extRecord],
+      totalFee: newTotalFee,
+      baseFee: newBase,
+      gstAmount: newGst,
+      remainingBalance: newRemaining,
+      paymentMode: updatedInstallments.length > 1 ? 'installment' : targetStudent.paymentMode,
+      installments: updatedInstallments
+    };
+
+    setStudents((prev) =>
+      prev.map((s) => (s.id === studentId ? updatedStudent : s))
+    );
+
+    if (addedFee > 0 || addInstallment) {
+      try {
+        await ConvosisApi.adjustFee(studentId, {
+          total_fee: newTotalFee,
+          paid_amount: currentPaid,
+          remaining_balance: newRemaining,
+          installments: updatedInstallments,
+          replace_installments: true
+        });
+      } catch (err) {
+        console.warn('Backend student extension sync notice:', err);
+      }
+    }
+
+    addToast(
+      `Extended ${targetStudent.programType === 'internship' ? 'internship' : 'course'} for ${targetStudent.name} (${extLabel})${addedFee > 0 ? ` • +${settings.currency}${addedFee.toLocaleString()}` : ''}`,
+      'success'
+    );
+
+    return updatedStudent;
   };
 
   // Direct student update
@@ -889,13 +985,7 @@ export function AcademyProvider({ children }) {
       };
       setEmailLogs((prev) => [receiptLog, ...prev]);
 
-      try {
-        confetti({
-          particleCount: 50,
-          spread: 60,
-          origin: { y: 0.7 }
-        });
-      } catch { }
+      launchConfetti();
     }
 
     // Sync to Django backend API asynchronously
@@ -1273,16 +1363,16 @@ export function AcademyProvider({ children }) {
     addToast('All courses, internships, and dual tracks removed. Clean zero-data state active.', 'info');
   };
 
-  const updateProgramFees = (programId, { baseFee, gstPercent, installmentMonths }) => {
+  const updateProgramFees = (programId, { baseFee, gstPercent, installmentMonths, duration, totalHours }) => {
     if (!checkAdminPrivilege()) {
       addToast('Restricted: Only Super Admin or Admin can modify program fees and GST.', 'error');
       return;
     }
-    const bFee = Number(baseFee) || 15000;
-    const gPct = Number(gstPercent) || 18;
+    const bFee = Math.max(0, Number(baseFee) || 0);
+    const gPct = Math.max(0, Number(gstPercent) ?? 18);
     const gAmt = Math.round(bFee * (gPct / 100));
     const total = bFee + gAmt;
-    const months = Number(installmentMonths) || 3;
+    const months = Math.max(1, Number(installmentMonths) || 3);
     const monthly = Math.round(total / months);
 
     const updater = (list) =>
@@ -1290,6 +1380,8 @@ export function AcademyProvider({ children }) {
         if (item.id === programId) {
           return {
             ...item,
+            ...(duration ? { duration } : {}),
+            ...(totalHours ? { totalHours } : {}),
             baseFee: bFee,
             gstPercent: gPct,
             gstAmount: gAmt,
@@ -1305,7 +1397,7 @@ export function AcademyProvider({ children }) {
               monthlyInstallment: monthly,
               installmentBreakdown: Array.from({ length: months }, (_, i) => ({
                 month: i + 1,
-                title: `Month ${i + 1} (Base ₹${Math.round(bFee / months).toLocaleString()} + ${gPct}% GST)`,
+                title: `Month ${i + 1} (Base ${settings.currency}${Math.round(bFee / months).toLocaleString()} + ${gPct}% GST)`,
                 amount: monthly
               }))
             }
@@ -1317,7 +1409,120 @@ export function AcademyProvider({ children }) {
     setCourses(updater);
     setInternships(updater);
     setDualPrograms(updater);
-    addToast(`Program fee updated: ₹${bFee.toLocaleString()} + ${gPct}% GST = ₹${total.toLocaleString()}`, 'success');
+
+    ConvosisApi.updateProgram(programId, {
+      ...(duration ? { duration } : {}),
+      ...(totalHours ? { total_hours: totalHours } : {}),
+      base_fee: bFee,
+      gst_percent: gPct,
+      gst_amount: gAmt,
+      full_amount: total,
+      installment_months: months,
+      installment_amount: monthly
+    }).catch((err) => {
+      console.warn('Backend program fee update sync notice:', err);
+    });
+
+    addToast(`Program fee updated: ${settings.currency}${bFee.toLocaleString()} + ${gPct}% GST = ${settings.currency}${total.toLocaleString()}`, 'success');
+  };
+
+  const extendProgram = async (programId, { extraMonths = 1, newDuration, newTotalHours, extraBaseFee = 0, extraInstallmentMonths = 0, applyToStudents = false, reason = '' }) => {
+    if (!checkAdminPrivilege()) {
+      addToast('Restricted: Only Super Admin or Admin can extend programs.', 'error');
+      return null;
+    }
+
+    const allList = [...courses, ...internships, ...dualPrograms];
+    const targetProg = allList.find((p) => p.id === programId);
+    if (!targetProg) return null;
+
+    const addedMonths = Math.max(0, Number(extraMonths) || 0);
+    const addedBase = Math.max(0, Number(extraBaseFee) || 0);
+    const currentBase = Number(targetProg.baseFee ?? targetProg.feeStructure?.baseFee ?? 15000);
+    const gPct = Number(targetProg.gstPercent ?? targetProg.feeStructure?.gstPercent ?? 18);
+    const newBase = currentBase + addedBase;
+    const newGst = Math.round(newBase * (gPct / 100));
+    const newFull = newBase + newGst;
+    const currentMonths = Number(targetProg.installmentMonths ?? targetProg.feeStructure?.installmentMonths ?? 3);
+    const updatedMonths = Math.max(1, currentMonths + (Number(extraInstallmentMonths) || 0));
+    const updatedMonthly = Math.round(newFull / updatedMonths);
+
+    const computedDuration = newDuration?.trim() || (() => {
+      const m = String(targetProg.duration || '').match(/(\d+)/);
+      if (m && addedMonths > 0) {
+        const nextNum = Number(m[1]) + addedMonths;
+        return `${nextNum} Months`;
+      }
+      return addedMonths > 0 ? `${targetProg.duration || '4 Months'} (+${addedMonths} Mo)` : targetProg.duration;
+    })();
+
+    const computedHours = newTotalHours?.trim() || targetProg.totalHours || '200+ Hours';
+    const currentExtCount = Number(targetProg.extendedMonths) || 0;
+    const totalExtMonths = currentExtCount + addedMonths;
+
+    const updater = (list) =>
+      list.map((item) => {
+        if (item.id !== programId) return item;
+        return {
+          ...item,
+          duration: computedDuration,
+          totalHours: computedHours,
+          extendedMonths: totalExtMonths,
+          badge: totalExtMonths > 0 ? `Extended (+${totalExtMonths} Mo)` : item.badge,
+          baseFee: newBase,
+          gstPercent: gPct,
+          gstAmount: newGst,
+          fullAmount: newFull,
+          installmentMonths: updatedMonths,
+          installmentAmount: updatedMonthly,
+          feeStructure: {
+            baseFee: newBase,
+            gstPercent: gPct,
+            gstAmount: newGst,
+            fullAmount: newFull,
+            installmentMonths: updatedMonths,
+            monthlyInstallment: updatedMonthly,
+            installmentBreakdown: Array.from({ length: updatedMonths }, (_, i) => ({
+              month: i + 1,
+              title: `Month ${i + 1} (Base ${settings.currency}${Math.round(newBase / updatedMonths).toLocaleString()} + ${gPct}% GST)`,
+              amount: updatedMonthly
+            }))
+          }
+        };
+      });
+
+    setCourses(updater);
+    setInternships(updater);
+    setDualPrograms(updater);
+
+    ConvosisApi.updateProgram(programId, {
+      duration: computedDuration,
+      total_hours: computedHours,
+      base_fee: newBase,
+      gst_percent: gPct,
+      gst_amount: newGst,
+      full_amount: newFull,
+      installment_months: updatedMonths,
+      installment_amount: updatedMonthly
+    }).catch((err) => {
+      console.warn('Backend program extension sync notice:', err);
+    });
+
+    if (applyToStudents) {
+      const enrolled = students.filter((s) => s.programId === programId);
+      const addedFullFee = addedBase + Math.round(addedBase * (gPct / 100));
+      for (const stu of enrolled) {
+        await extendStudentProgram(stu.id, {
+          extraMonths: addedMonths,
+          extraFee: addedFullFee,
+          reason: reason || `Program Extended (${computedDuration})`,
+          addInstallment: addedFullFee > 0 || addedMonths > 0
+        });
+      }
+    }
+
+    addToast(`Program "${targetProg.title}" extended to ${computedDuration}!`, 'success');
+    return true;
   };
 
   const updateProgram = (programId, updatedData) => {
@@ -1328,6 +1533,9 @@ export function AcademyProvider({ children }) {
     setCourses((prev) => prev.map((c) => (c.id === programId ? { ...c, ...updatedData } : c)));
     setInternships((prev) => prev.map((i) => (i.id === programId ? { ...i, ...updatedData } : i)));
     setDualPrograms((prev) => prev.map((d) => (d.id === programId ? { ...d, ...updatedData } : d)));
+    ConvosisApi.updateProgram(programId, updatedData).catch((err) => {
+      console.warn('Backend program update sync notice:', err);
+    });
     addToast('Program details updated successfully!', 'success');
   };
 
@@ -1638,6 +1846,16 @@ export function AcademyProvider({ children }) {
     addToast('Feedback entry removed.', 'info');
   };
 
+  const allPrograms = useMemo(
+    () => [...courses, ...internships, ...dualPrograms],
+    [courses, internships, dualPrograms]
+  );
+
+  const isAdminOrSuperAdmin = useMemo(
+    () => checkAdminPrivilege(),
+    [currentUser]
+  );
+
   return (
     <AcademyContext.Provider
       value={{
@@ -1650,7 +1868,7 @@ export function AcademyProvider({ children }) {
         courses,
         internships,
         dualPrograms,
-        allPrograms: [...courses, ...internships, ...dualPrograms],
+        allPrograms,
         students,
         setStudents,
         emailTemplates,
@@ -1682,7 +1900,7 @@ export function AcademyProvider({ children }) {
         loadOfficialConvosisTemplates,
         clearAllPrograms,
         updateProgramFees,
-        isAdminOrSuperAdmin: checkAdminPrivilege(),
+        isAdminOrSuperAdmin,
         checkAdminPrivilege,
         // Organization & Multi-User State
         organization,
@@ -1743,9 +1961,12 @@ export function AcademyProvider({ children }) {
         setIsFeeAdjustmentModalOpen,
         selectedStudentForAdjustment,
         setSelectedStudentForAdjustment,
+        feeAdjustmentInitialMode,
         openFeeAdjustment,
         closeFeeAdjustment,
         adjustStudentFee,
+        extendStudentProgram,
+        extendProgram,
         updateStudent,
         isComposeEmailOpen,
         setIsComposeEmailOpen,
